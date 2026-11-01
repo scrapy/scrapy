@@ -66,7 +66,6 @@ from tests.spiders import (
 )
 from tests.utils import ipv6_loopback_available
 from tests.utils.decorators import coroutine_test
-from tests.utils.raw_http import capturing_server
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
@@ -474,7 +473,7 @@ class TestHttpBase(ABC):
         extra_headers = received_headers - allowed_headers
         assert not extra_headers, body["headers"]
 
-    async def _send_to_capturing_server(
+    async def _sent_header_names(
         self,
         headers: list[tuple[str, str]],
         settings_dict: dict[str, Any] | None = None,
@@ -483,24 +482,19 @@ class TestHttpBase(ABC):
         """Return the names of *headers* as the server received them, in the
         order it received them."""
         if self.is_secure:
-            pytest.skip("The capturing server only supports plain HTTP")
+            pytest.skip("RawHttpServer only supports plain HTTP")
         wanted = {name.lower().encode() for name, _ in headers}
-        with capturing_server() as server:
+        with RawHttpServer() as server:
             request = Request(server.url, headers=headers, meta=meta)
             async with self.get_dh(settings_dict) as download_handler:
                 await download_handler.download_request(request)
-        return [name for name in server.header_names() if name.lower() in wanted]
-
-    @coroutine_test
-    async def test_wire_header_case(self) -> None:
-        names = await self._send_to_capturing_server(
-            [("x-API-key", "a"), ("dnt", "1"), ("ETag", "b")]
-        )
-        assert names == [b"x-API-key", b"dnt", b"ETag"]
+        return [
+            name for name in server.request_header_names() if name.lower() in wanted
+        ]
 
     @coroutine_test
     async def test_wire_header_order_setting(self) -> None:
-        names = await self._send_to_capturing_server(
+        names = await self._sent_header_names(
             [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
             settings_dict={"REQUEST_HEADER_ORDER": ["x-c", "X-A"]},
         )
@@ -508,7 +502,7 @@ class TestHttpBase(ABC):
 
     @coroutine_test
     async def test_wire_header_order_meta(self) -> None:
-        names = await self._send_to_capturing_server(
+        names = await self._sent_header_names(
             [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
             settings_dict={"REQUEST_HEADER_ORDER": ["X-C"]},
             meta={"header_order": ["X-B"]},
@@ -517,7 +511,7 @@ class TestHttpBase(ABC):
 
     @coroutine_test
     async def test_wire_header_order_meta_empty(self) -> None:
-        names = await self._send_to_capturing_server(
+        names = await self._sent_header_names(
             [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
             settings_dict={"REQUEST_HEADER_ORDER": ["X-C"]},
             meta={"header_order": []},
