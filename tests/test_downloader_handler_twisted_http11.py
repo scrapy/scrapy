@@ -706,26 +706,19 @@ class TestWireHeaders:
         assert server.request_header_names() == [b"X-A", b"host", b"X-B"]
 
     @coroutine_test
-    async def test_post_user_content_length_not_duplicated(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    async def test_post_user_content_length_sent_as_written(self) -> None:
         server = await _send(
-            {"method": "POST", "body": b"abc", "headers": {"content-length": "3"}}
+            {
+                "method": "POST",
+                "body": b"abc",
+                "headers": [("X-A", "1"), ("content-length", "3")],
+            }
         )
-        assert _header_lines(server)[0] == (b"content-length", b"3")
-        assert server.request_header_names().count(b"content-length") == 1
-        assert "Ignoring" not in caplog.text
-
-    @coroutine_test
-    async def test_post_bad_user_content_length_replaced(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        server = await _send(
-            {"method": "POST", "body": b"abc", "headers": {"Content-Length": "10"}}
-        )
-        assert _header_lines(server)[0] == (b"Content-Length", b"3")
-        assert server.request_header_names().count(b"Content-Length") == 1
-        assert "Ignoring the b'Content-Length' request header" in caplog.text
+        assert _header_lines(server) == [
+            (b"X-A", b"1"),
+            (b"content-length", b"3"),
+            (b"Host", server.url.removeprefix("http://").encode()),
+        ]
 
     @coroutine_test
     async def test_get_user_content_length_kept(self) -> None:
@@ -777,32 +770,47 @@ class TestScrapyTxRequest:
         assert copy._order == headers._order
         assert list(copy.getAllRawHeaders()) == list(headers.getAllRawHeaders())
 
-    def test_not_persistent(self, caplog: pytest.LogCaptureFixture) -> None:
+    @pytest.mark.parametrize(
+        ("user_headers", "te_or_cl", "persistent", "expected"),
+        [
+            ({}, None, False, b"Connection: close\r\nHost: example.com\r\n"),
+            (
+                {b"connection": [b"keep-alive"]},
+                None,
+                False,
+                b"Host: example.com\r\nconnection: keep-alive\r\n",
+            ),
+            (
+                {},
+                b"Transfer-Encoding: chunked\r\n",
+                True,
+                b"Transfer-Encoding: chunked\r\nHost: example.com\r\n",
+            ),
+            (
+                {b"transfer-encoding": [b"chunked"]},
+                b"Content-Length: 3\r\n",
+                True,
+                b"Host: example.com\r\ntransfer-encoding: chunked\r\n",
+            ),
+        ],
+    )
+    def test_generated_headers(
+        self,
+        user_headers: dict[bytes, list[bytes]],
+        te_or_cl: bytes | None,
+        persistent: bool,
+        expected: bytes,
+    ) -> None:
         headers = _ScrapyTxHeaders(
-            {b"Host": [b"example.com"], b"connection": [b"keep-alive"]},
-            names={b"host": b"Host", b"connection": b"connection"},
-            order=(b"host",),
+            {b"Host": [b"example.com"], **user_headers},
+            names={name.lower(): name for name in [b"Host", *user_headers]},
         )
-        request = _ScrapyTxRequest(b"GET", b"/", headers, None, persistent=False)  # type: ignore[no-untyped-call]
+        request = _ScrapyTxRequest(  # type: ignore[no-untyped-call]
+            b"GET", b"/", headers, None, persistent=persistent
+        )
         transport = _FakeTransport()
-        request._writeHeaders(transport, None)
-        assert transport.data == (
-            b"GET / HTTP/1.1\r\nHost: example.com\r\nconnection: close\r\n\r\n"
-        )
-        assert "Ignoring the b'connection' request header" in caplog.text
-
-    def test_chunked_replaces_user_content_length(self) -> None:
-        headers = _ScrapyTxHeaders(
-            {b"Host": [b"example.com"], b"Content-Length": [b"3"]},
-            names={b"host": b"Host", b"content-length": b"Content-Length"},
-        )
-        request = _ScrapyTxRequest(b"POST", b"/", headers, None, persistent=True)  # type: ignore[no-untyped-call]
-        transport = _FakeTransport()
-        request._writeHeaders(transport, b"Transfer-Encoding: chunked\r\n")
-        assert transport.data == (
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n"
-            b"Host: example.com\r\n\r\n"
-        )
+        request._writeHeaders(transport, te_or_cl)
+        assert transport.data == b"GET / HTTP/1.1\r\n" + expected + b"\r\n"
 
     def test_host_required(self) -> None:
         request = _ScrapyTxRequest(  # type: ignore[no-untyped-call]

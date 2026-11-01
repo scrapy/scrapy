@@ -179,9 +179,8 @@ class _ScrapyTxRequest(TxRequest):
     configured header order.
 
     Based on twisted.web._newclient.Request._writeHeaders(). Headers that
-    Twisted generates (Content-Length or Transfer-Encoding, Connection) replace
-    user headers with the same name instead of being written in addition to
-    them.
+    Twisted generates (Content-Length or Transfer-Encoding, Connection) are
+    only written if the request headers do not set them already.
     """
 
     def _writeHeaders(self, transport: ITransport, TEorCL: bytes | None) -> None:
@@ -189,34 +188,20 @@ class _ScrapyTxRequest(TxRequest):
         if len(headers.getRawHeaders(b"Host", ())) != 1:
             raise BadHeaders("Exactly one Host header required")
 
+        items: list[tuple[bytes, Sequence[bytes]]] = [
+            (headers._names.get(name.lower(), name), values)
+            for name, values in headers.getAllRawHeaders()
+        ]
+        set_names = {name.lower() for name, _ in items}
         generated: list[tuple[bytes, Sequence[bytes]]] = []
-        if not self.persistent:
+        if not self.persistent and b"connection" not in set_names:
             generated.append((b"Connection", [b"close"]))
-        if TEorCL is not None:
+        if TEorCL is not None and not set_names & {
+            b"content-length",
+            b"transfer-encoding",
+        }:
             name, value = TEorCL.rstrip(b"\r\n").split(b": ", 1)
             generated.append((name, [value]))
-        generated = [
-            (headers._names.get(name.lower(), name), values)
-            for name, values in generated
-        ]
-        generated_values = {name.lower(): values for name, values in generated}
-        replaced = set(generated_values)
-        if TEorCL is not None:
-            replaced |= {b"content-length", b"transfer-encoding"}
-
-        items = list(generated)
-        for name, values in headers.getAllRawHeaders():
-            lower_name = name.lower()
-            if lower_name not in replaced:
-                items.append((headers._names.get(lower_name, name), values))
-            elif values != generated_values.get(lower_name):
-                logger.warning(
-                    "Ignoring the %r request header with value %r, sending "
-                    "the generated headers %r instead",
-                    headers._names.get(lower_name, name),
-                    values,
-                    generated,
-                )
 
         lines = [
             b" ".join(
@@ -227,7 +212,7 @@ class _ScrapyTxRequest(TxRequest):
                 ]
             )
         ]
-        for name, values in _sort_header_items(items, headers._order):
+        for name, values in _sort_header_items(generated + items, headers._order):
             lines.extend(name + b": " + value + b"\r\n" for value in values)
         lines.append(b"\r\n")
         transport.writeSequence(lines)
