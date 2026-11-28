@@ -639,6 +639,23 @@ class TestJsonLinesItemExporterDataclass(TestJsonLinesItemExporter):
     custom_field_item_class = CustomFieldDataclass
 
 
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-32"])
+@pytest.mark.parametrize("items", [[], [{"name": "\xa3"}, {"name": "\u263a"}]])
+def test_json_item_exporter_encoding(
+    encoding: str, items: list[dict[str, str]]
+) -> None:
+    output = BytesIO()
+    exporter = JsonItemExporter(output, encoding=encoding, indent=0)
+    exporter.start_exporting()
+    for item in items:
+        exporter.export_item(item)
+    exporter.finish_exporting()
+
+    data = output.getvalue()
+    assert json.loads(data) == items
+    assert data.startswith("[".encode(encoding))
+
+
 class TestJsonItemExporter(TestJsonLinesItemExporter):
     _expected_nested = [TestJsonLinesItemExporter._expected_nested]
 
