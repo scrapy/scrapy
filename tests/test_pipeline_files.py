@@ -1533,6 +1533,82 @@ class TestS3FilesStoreAsync:
         # close() is a no-op if there is no open client.
         await store.close()
 
+    class _FakeClientCM:
+        """Stand-in for an aiobotocore client context manager."""
+
+        def __init__(self, client=None, allow_enter=None, allow_exit=None):
+            self.client = client
+            self.entered = asyncio.Event()
+            self.exit_started = asyncio.Event()
+            self.exited = False
+            self._allow_enter = allow_enter
+            self._allow_exit = allow_exit
+
+        async def __aenter__(self):
+            self.entered.set()
+            if self._allow_enter is not None:
+                await self._allow_enter.wait()
+            return self.client
+
+        async def __aexit__(self, *args):
+            self.exit_started.set()
+            if self._allow_exit is not None:
+                await self._allow_exit.wait()
+            self.exited = True
+
+    @staticmethod
+    def _patch_session(monkeypatch, cms):
+        session = mock.MagicMock()
+        session.create_client.side_effect = lambda *a, **kw: cms.pop(0)
+        monkeypatch.setattr("aiobotocore.session.get_session", lambda: session)
+
+    @coroutine_test
+    async def test_close_waits_for_in_flight_client_creation(self, monkeypatch):
+        """close() must not miss a client whose creation is still in flight."""
+        store = S3FilesStore("s3://mybucket/export.csv")
+        allow_enter = asyncio.Event()
+        fake_client = mock.MagicMock()
+        fake_cm = self._FakeClientCM(client=fake_client, allow_enter=allow_enter)
+        self._patch_session(monkeypatch, [fake_cm])
+
+        getter = asyncio.ensure_future(store._get_aio_client())
+        await fake_cm.entered.wait()
+        closer = asyncio.ensure_future(store.close())
+        await asyncio.sleep(0)
+        # close() waits for the in-flight creation instead of returning early.
+        assert not closer.done()
+        allow_enter.set()
+        await getter
+        await closer
+        assert fake_cm.exited
+        assert store._aio_client is None
+
+    @coroutine_test
+    async def test_get_aio_client_does_not_return_client_being_closed(
+        self, monkeypatch
+    ):
+        """A getter running while close() exits the client gets a fresh one."""
+        store = S3FilesStore("s3://mybucket/export.csv")
+        allow_exit = asyncio.Event()
+        old_client = mock.MagicMock()
+        old_cm = self._FakeClientCM(client=old_client, allow_exit=allow_exit)
+        new_client = mock.MagicMock()
+        new_cm = self._FakeClientCM(client=new_client)
+        self._patch_session(monkeypatch, [old_cm, new_cm])
+
+        assert await store._get_aio_client() is old_client
+        closer = asyncio.ensure_future(store.close())
+        await old_cm.exit_started.wait()
+        getter = asyncio.ensure_future(store._get_aio_client())
+        await asyncio.sleep(0)
+        # The getter waits for close() instead of returning the closing client.
+        assert not getter.done()
+        allow_exit.set()
+        await closer
+        assert old_cm.exited
+        assert await getter is new_client
+        await store.close()
+
 
 class TestGCSFilesStore:
     @staticmethod
