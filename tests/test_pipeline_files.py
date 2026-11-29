@@ -1278,6 +1278,28 @@ class TestS3FilesStore:
         ):
             S3FilesStore("ftp://mybucket/key")
 
+    @pytest.mark.parametrize(
+        ("uri", "expected"),
+        [
+            ("s3://mybucket", ("mybucket", "")),
+            ("s3://mybucket/", ("mybucket", "")),
+            ("s3://mybucket/prefix", ("mybucket", "prefix")),
+            ("s3://mybucket/prefix/", ("mybucket", "prefix/")),
+        ],
+    )
+    def test_uri(self, uri: str, expected: tuple[str, str]) -> None:
+        store = S3FilesStore(uri)
+        assert (store.bucket, store.prefix) == expected
+
+    def test_empty_bucket(self):
+        with pytest.raises(
+            ValueError,
+            match=re.escape(
+                "Incorrect URI format in s3://, expected 's3://bucket[/prefix]'"
+            ),
+        ):
+            S3FilesStore("s3://")
+
     def test_unsupported_header(self):
         store = S3FilesStore("s3://mybucket/key")
         with pytest.raises(
@@ -1562,6 +1584,43 @@ class TestGCSFilesStore:
         with caplog.at_level(logging.WARNING):
             self.build_gcs_files_store()
         assert not caplog.records
+
+    @pytest.mark.parametrize(
+        ("uri", "expected_prefix"),
+        [
+            ("gs://my_bucket", ""),
+            ("gs://my_bucket/", ""),
+            ("gs://my_bucket/my_prefix", "my_prefix"),
+            ("gs://my_bucket/my_prefix/", "my_prefix/"),
+        ],
+    )
+    def test_uri(self, uri: str, expected_prefix: str) -> None:
+        pytest.importorskip("google.cloud.storage")
+
+        client_mock, bucket_mock, _ = mock_google_cloud_storage()
+        bucket_mock.test_iam_permissions.return_value = [
+            "storage.objects.get",
+            "storage.objects.create",
+        ]
+        with mock.patch("google.cloud.storage.Client", return_value=client_mock):
+            store = GCSFilesStore(uri)
+        client_mock.bucket.assert_called_once_with("my_bucket")
+        assert store.prefix == expected_prefix
+
+    def test_empty_bucket(self):
+        pytest.importorskip("google.cloud.storage")
+
+        client_mock, _, _ = mock_google_cloud_storage()
+        with (
+            mock.patch("google.cloud.storage.Client", return_value=client_mock),
+            pytest.raises(
+                ValueError,
+                match=re.escape(
+                    "Incorrect URI format in gs://, expected 'gs://bucket[/prefix]'"
+                ),
+            ),
+        ):
+            GCSFilesStore("gs://")
 
     def test_get_perm_missing(self, caplog: pytest.LogCaptureFixture) -> None:
         self.build_gcs_files_store(permissions=("storage.objects.create",))
