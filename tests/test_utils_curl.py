@@ -420,3 +420,314 @@ class TestCurlToRequestKwargs:
     def test_empty_command_error(self):
         with pytest.raises(ValueError, match="A curl command must start"):
             curl_to_request_kwargs("")
+
+    @pytest.mark.parametrize(
+        "curl_command",
+        [
+            "curl -A ua/1 https://example.com/get",
+            "curl --user-agent ua/1 https://example.com/get",
+        ],
+    )
+    def test_user_agent_option(self, curl_command):
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.com/get",
+            "headers": [("User-Agent", "ua/1")],
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_user_agent_empty_and_header_override(self):
+        self._test_command(
+            'curl -A "" https://example.com/get',
+            {
+                "method": "GET",
+                "url": "https://example.com/get",
+                "headers": [("User-Agent", None)],
+            },
+        )
+        self._test_command(
+            'curl -A ua/1 -H "user-agent: custom/2" https://example.com/get',
+            {
+                "method": "GET",
+                "url": "https://example.com/get",
+                "headers": [("user-agent", "custom/2")],
+            },
+        )
+
+    @pytest.mark.parametrize(
+        "curl_command",
+        [
+            "curl -e https://ref.example/ https://example.com/get",
+            "curl --referer https://ref.example/ https://example.com/get",
+        ],
+    )
+    def test_referer_option(self, curl_command):
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.com/get",
+            "headers": [("Referer", "https://ref.example/")],
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_referer_empty_and_header_override(self):
+        self._test_command(
+            'curl -e "" https://example.com/get',
+            {
+                "method": "GET",
+                "url": "https://example.com/get",
+                "headers": [("Referer", None)],
+            },
+        )
+        self._test_command(
+            'curl -e https://ref.example/ -H "Referer: https://other.example/" https://example.com/get',
+            {
+                "method": "GET",
+                "url": "https://example.com/get",
+                "headers": [("Referer", "https://other.example/")],
+            },
+        )
+
+    @pytest.mark.parametrize("flag", ["-x", "--proxy"])
+    @pytest.mark.parametrize(
+        ("proxy_arg", "expected_proxy"),
+        [
+            ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
+            ("socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"),
+            ("127.0.0.1:8080", "http://127.0.0.1:8080"),
+            ("proxy.example:8080", "http://proxy.example:8080"),
+            ("user:pass@proxy.example:8080", "http://user:pass@proxy.example:8080"),
+        ],
+    )
+    def test_proxy_option(self, flag, proxy_arg, expected_proxy):
+        curl_command = f"curl {flag} {proxy_arg} https://example.com/get"
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.com/get",
+            "meta": {"proxy": expected_proxy},
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_proxy_empty_ignored(self):
+        self._test_command(
+            'curl -x "" https://example.com/get',
+            {"method": "GET", "url": "https://example.com/get"},
+        )
+
+    @pytest.mark.parametrize("flag", ["--data-binary", "--data-ascii"])
+    def test_data_variants(self, flag):
+        curl_command = f"curl https://example.com/post {flag} a=1 {flag} b=2"
+        expected_result = {
+            "method": "POST",
+            "url": "https://example.com/post",
+            "body": "a=1&b=2",
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_json_option(self):
+        curl_command = """curl https://example.com/post --json '{"a": 1}'"""
+        expected_result = {
+            "method": "POST",
+            "url": "https://example.com/post",
+            "headers": [
+                ("Content-Type", "application/json"),
+                ("Accept", "application/json"),
+            ],
+            "body": '{"a": 1}',
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_json_multiple_concatenated(self):
+        curl_command = """curl https://example.com/post --json '{"a":' --json ' 1}'"""
+        expected_result = {
+            "method": "POST",
+            "url": "https://example.com/post",
+            "headers": [
+                ("Content-Type", "application/json"),
+                ("Accept", "application/json"),
+            ],
+            "body": '{"a": 1}',
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_json_preserves_explicit_headers_and_method(self):
+        curl_command = (
+            "curl https://example.com/post -X PUT "
+            "-H 'content-type: application/merge-patch+json' "
+            "-H 'Accept: text/plain' "
+            """--json '{"a": 1}'"""
+        )
+        expected_result = {
+            "method": "PUT",
+            "url": "https://example.com/post",
+            "headers": [
+                ("content-type", "application/merge-patch+json"),
+                ("Accept", "text/plain"),
+            ],
+            "body": '{"a": 1}',
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_json_empty_still_sets_post_and_headers(self):
+        curl_command = 'curl https://example.com/post --json ""'
+        expected_result = {
+            "method": "POST",
+            "url": "https://example.com/post",
+            "headers": [
+                ("Content-Type", "application/json"),
+                ("Accept", "application/json"),
+            ],
+        }
+        self._test_command(curl_command, expected_result)
+
+    @pytest.mark.parametrize(
+        ("curl_command", "expected_result"),
+        [
+            (
+                "curl -G https://example.com/get -d q=a",
+                {"method": "GET", "url": "https://example.com/get?q=a"},
+            ),
+            (
+                "curl --get 'https://example.com/get?x=1' -d q=a -d r=b",
+                {"method": "GET", "url": "https://example.com/get?x=1&q=a&r=b"},
+            ),
+            (
+                "curl -G 'https://example.com/get?x=1#section' -d q=a",
+                {"method": "GET", "url": "https://example.com/get?x=1&q=a#section"},
+            ),
+            (
+                "curl -G 'https://example.com/get#section' -d q=a",
+                {"method": "GET", "url": "https://example.com/get?q=a#section"},
+            ),
+            (
+                "curl -G https://example.com/get",
+                {"method": "GET", "url": "https://example.com/get"},
+            ),
+            (
+                "curl -G -X DELETE https://example.com/get -d q=a",
+                {"method": "DELETE", "url": "https://example.com/get?q=a"},
+            ),
+            (
+                "curl -G -I https://example.com/get -d q=a",
+                {"method": "HEAD", "url": "https://example.com/get?q=a"},
+            ),
+        ],
+    )
+    def test_get_option(self, curl_command, expected_result):
+        self._test_command(curl_command, expected_result)
+
+    @pytest.mark.parametrize(
+        ("curl_command", "expected_method"),
+        [
+            ("curl -I https://example.com/", "HEAD"),
+            ("curl --head https://example.com/", "HEAD"),
+            ("curl -I -X GET https://example.com/", "GET"),
+        ],
+    )
+    def test_head_option(self, curl_command, expected_method):
+        self._test_command(
+            curl_command,
+            {"method": expected_method, "url": "https://example.com/"},
+        )
+
+    @pytest.mark.parametrize(
+        ("curl_command", "expected_result"),
+        [
+            (
+                "curl -H ':authority: example.com' -H 'X-A: 1' https://example.com/get",
+                {
+                    "method": "GET",
+                    "url": "https://example.com/get",
+                    "headers": [("X-A", "1")],
+                },
+            ),
+            (
+                (
+                    "curl -H ':authority: example.com' -H ':method: GET' "
+                    "-H ':path: /get' -H ':scheme: https' https://example.com/get"
+                ),
+                {"method": "GET", "url": "https://example.com/get"},
+            ),
+            (
+                "curl -H ' :authority: example.com' -H ':authority;' https://example.com/get",
+                {"method": "GET", "url": "https://example.com/get"},
+            ),
+        ],
+    )
+    def test_http2_pseudo_headers_skipped(self, curl_command, expected_result):
+        self._test_command(curl_command, expected_result)
+
+    @pytest.mark.parametrize(
+        ("curl_command", "expected_result", "expected_warning"),
+        [
+            (
+                "curl --max-time 5 https://example.com/get",
+                {"method": "GET", "url": "https://example.com/get"},
+                r"Unrecognized options: --max-time, 5$",
+            ),
+            (
+                "curl https://example.com/get --max-time 5",
+                {"method": "GET", "url": "https://example.com/get"},
+                r"Unrecognized options: --max-time, 5$",
+            ),
+            (
+                "curl --connect-to a:443:b:443 -k https://example.com/get",
+                {"method": "GET", "url": "https://example.com/get"},
+                r"Unrecognized options: --connect-to, a:443:b:443, -k$",
+            ),
+            (
+                "curl --doh-url https://dns.example/dns-query https://example.com/get",
+                {"method": "GET", "url": "https://example.com/get"},
+                r"Unrecognized options: --doh-url, https://dns\.example/dns-query$",
+            ),
+            (
+                "curl --max-time 5 -H 'X-A: 1' example.com",
+                {
+                    "method": "GET",
+                    "url": "http://example.com",
+                    "headers": [("X-A", "1")],
+                },
+                r"Unrecognized options: --max-time, 5$",
+            ),
+            (
+                "curl --foo val --bar=1 example.com",
+                {"method": "GET", "url": "http://example.com"},
+                r"Unrecognized options: --foo, val, --bar=1$",
+            ),
+            (
+                "curl -sm 5 https://example.com/get",
+                {"method": "GET", "url": "https://example.com/get"},
+                r"Unrecognized options: -m, 5$",
+            ),
+            (
+                "curl --max-time 5 -- https://example.com/get",
+                {"method": "GET", "url": "https://example.com/get"},
+                r"Unrecognized options: --max-time, 5$",
+            ),
+            (
+                "curl -k https://example.com/get",
+                {"method": "GET", "url": "https://example.com/get"},
+                r"Unrecognized options: -k$",
+            ),
+        ],
+    )
+    def test_unrecognized_options_do_not_swallow_url(
+        self, curl_command, expected_result, expected_warning
+    ):
+        with pytest.warns(UserWarning, match=expected_warning):
+            result = curl_to_request_kwargs(curl_command)
+        assert result == expected_result
+        Request(**result)
+
+    def test_unrecognized_option_with_value_strict_raises(self):
+        with pytest.raises(ValueError, match=r"Unrecognized options: --max-time, 5$"):
+            curl_to_request_kwargs(
+                "curl --max-time 5 https://example.com/get",
+                ignore_unknown_options=False,
+            )
+
+    def test_unrecognized_option_without_url_error(self):
+        with pytest.raises(
+            ValueError,
+            match=r"the following arguments are required:\s*url",
+        ):
+            curl_to_request_kwargs("curl --foo")
