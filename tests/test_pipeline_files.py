@@ -563,9 +563,62 @@ class TestFilesPipeline:
             result = await pipeline.process_item(item)
         assert result["files"][0]["checksum"] == hashlib.sha256(b"data").hexdigest()
 
+    @pytest.mark.parametrize("algorithm", ["md5", "sha256", "sha512", "blake2b"])
+    @coroutine_test
+    async def test_checksum_preserves_storage_buffer(self, algorithm: str) -> None:
+        pipeline = self._create_pipeline(
+            FilesPipeline, {"FILES_CHECKSUM_ALGORITHM": algorithm}
+        )
+        body = bytes(range(256)) * 32
+        item_url = "http://example.com/file.bin"
+        item = _create_item_with_files(item_url)
+
+        def persist(path, buf, info):
+            assert isinstance(buf, BytesIO)
+            assert not buf.closed
+            assert buf.tell() == 0
+            assert buf.read() == body
+            buf.seek(0)
+            buf.write(b"changed")
+            assert body[:7] == bytes(range(7))
+
+        with (
+            mock.patch.object(
+                FilesPipeline,
+                "get_media_requests",
+                return_value=[_prepare_request_object(item_url, body=body)],
+            ),
+            mock.patch.object(
+                pipeline.store, "persist_file", side_effect=persist
+            ) as saved,
+        ):
+            result = await pipeline.process_item(item)
+
+        saved.assert_called_once()
+        assert (
+            result["files"][0]["checksum"] == hashlib.new(algorithm, body).hexdigest()
+        )
+
     def test_checksum_algorithm_unsupported(self) -> None:
         with pytest.raises(ValueError, match=r"unsupported hash (type|algorithm)"):
             self._create_pipeline(FilesPipeline, {"FILES_CHECKSUM_ALGORITHM": "sha257"})
+
+    @coroutine_test
+    async def test_callable_checksum_override(self) -> None:
+        item_url = "http://example.com/file.bin"
+        with (
+            mock.patch.object(
+                self.pipeline.store, "checksum_algorithm", hashlib.sha256
+            ),
+            mock.patch.object(
+                FilesPipeline,
+                "get_media_requests",
+                return_value=[_prepare_request_object(item_url)],
+            ),
+        ):
+            result = await self.pipeline.process_item(_create_item_with_files(item_url))
+        assert result["files"][0]["checksum"] == hashlib.sha256(b"data").hexdigest()
+        assert (Path(self.tempdir) / result["files"][0]["path"]).read_bytes() == b"data"
 
     def test_file_path_from_item(self):
         """
