@@ -5,6 +5,7 @@ scrapy.http.Response objects
 
 from __future__ import annotations
 
+import codecs
 import mimetypes
 import os
 import re
@@ -150,8 +151,9 @@ def open_in_browser(
         # possible. The base tag must come after the doctype declaration, if
         # any, to keep the browser out of quirks mode. It takes precedence over
         # any base tag of the response, and matches it when there is one.
-        doctype = _DOCTYPE_RE.match(body)
-        index = doctype.end() if doctype else 0
+        start = len(codecs.BOM_UTF8) if body.startswith(codecs.BOM_UTF8) else 0
+        doctype = _DOCTYPE_RE.match(body, start)
+        index = doctype.end() if doctype else start
         base_tag = f'<base href="{response.base_url}">'.encode()
         body = body[:index] + base_tag + body[index:]
         ext = ".html"

@@ -169,6 +169,33 @@ def test_inject_base_url(body: bytes) -> None:
     assert open_in_browser(resp, _openfunc=check_base_url)
 
 
+@pytest.mark.parametrize(
+    ("body", "prefix"),
+    [
+        pytest.param(
+            b"\xef\xbb\xbf<!DOCTYPE html><html><head></head><body>caf\xc3\xa9</body></html>",
+            b"\xef\xbb\xbf<!DOCTYPE html>",
+            id="doctype",
+        ),
+        pytest.param(
+            b"\xef\xbb\xbf<html><head></head><body>caf\xc3\xa9</body></html>",
+            b"\xef\xbb\xbf",
+            id="no-doctype",
+        ),
+    ],
+)
+def test_open_in_browser_keeps_utf8_bom_first(body: bytes, prefix: bytes) -> None:
+    url = "http://www.example.com/"
+
+    def check(burl):
+        bbody = _read_browser_output(burl)
+        assert bbody.startswith(prefix + b'<base href="' + url.encode() + b'">')
+        return True
+
+    response = HtmlResponse(url, body=body)
+    assert open_in_browser(response, _openfunc=check)
+
+
 def _assert_open_in_browser_is_fast(body: bytes) -> None:
     # The exploit inputs are large enough that a vulnerable implementation
     # needs seconds to go through them, while a safe one stays in the low
