@@ -18,10 +18,51 @@ from scrapy.utils.iterators import csviter, xmliter_lxml
 from scrapy.utils.spider import _await_spider_output, iterate_spider_output
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterable, Sequence
+    from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 
 
-class XMLFeedSpider(Spider):
+class _FeedSpider(Spider):
+    """Base class for spiders that call a callback for each entry of a feed."""
+
+    def process_results(
+        self, response: Response, results: Iterable[Any]
+    ) -> Iterable[Any]:
+        """Handle *results*, the items and requests returned by the spider for
+        *response*, and return them, either unmodified or with changes.
+
+        Override it to perform any last-time processing required before
+        returning the results to the framework core, for example setting the
+        item IDs.
+        """
+        return results
+
+    def adapt_response(self, response: Response) -> Response:
+        """Handle *response* as soon as it arrives from the spider middleware,
+        before the spider starts parsing it, and return a response, which can be
+        the same one or a different one.
+
+        Override it to make any changes you want to the feed before parsing it,
+        e.g. to its body.
+        """
+        return response
+
+    async def _parse_entries(
+        self,
+        response: Response,
+        entries: Iterable[Any],
+        callback: Callable[[Response, Any], Any],
+    ) -> AsyncIterator[Any]:
+        """Call *callback* for each of the *entries* of *response*, and yield
+        its output after passing it through :meth:`process_results`."""
+        for entry in entries:
+            output = iterate_spider_output(
+                await _await_spider_output(callback(response, entry))
+            )
+            for result in self.process_results(response, output):
+                yield result
+
+
+class XMLFeedSpider(_FeedSpider):
     """Spider for parsing XML feeds by iterating through them by a certain node
     name.
 
@@ -91,28 +132,6 @@ class XMLFeedSpider(Spider):
             # ...
     """
 
-    def process_results(
-        self, response: Response, results: Iterable[Any]
-    ) -> Iterable[Any]:
-        """Handle *results*, the items and requests returned by the spider for
-        *response*, and return them, either unmodified or with changes.
-
-        Override it to perform any last-time processing required before
-        returning the results to the framework core, for example setting the
-        item IDs.
-        """
-        return results
-
-    def adapt_response(self, response: Response) -> Response:
-        """Handle *response* as soon as it arrives from the spider middleware,
-        before the spider starts parsing it, and return a response, which can be
-        the same one or a different one.
-
-        Override it to make any changes you want to the feed before parsing it,
-        e.g. to its body.
-        """
-        return response
-
     def parse_node(self, response: Response, selector: Selector) -> Any:
         """Handle a node of *response* matching :attr:`itertag`, for which
         *selector* is a :class:`~scrapy.Selector`.
@@ -136,13 +155,8 @@ class XMLFeedSpider(Spider):
         """This method is called for the nodes matching the provided tag name
         (itertag). Receives the response and an iterable of Selectors.
         """
-
-        for selector in nodes:
-            ret = iterate_spider_output(
-                await _await_spider_output(self.parse_node(response, selector))
-            )
-            for result_item in self.process_results(response, ret):
-                yield result_item
+        async for result in self._parse_entries(response, nodes, self.parse_node):
+            yield result
 
     def _parse(self, response: Response, **kwargs: Any) -> Any:
         response = self.adapt_response(response)
@@ -176,7 +190,7 @@ class XMLFeedSpider(Spider):
             selector.register_namespace(prefix, uri)
 
 
-class CSVFeedSpider(Spider):
+class CSVFeedSpider(_FeedSpider):
     """Spider for parsing CSV feeds.
 
     This spider is very similar to :class:`XMLFeedSpider`, except that it
@@ -209,16 +223,6 @@ class CSVFeedSpider(Spider):
     headers: list[str] | None = None
     """Column names in the CSV file."""
 
-    def process_results(
-        self, response: Response, results: Iterable[Any]
-    ) -> Iterable[Any]:
-        """Same as :meth:`XMLFeedSpider.process_results`."""
-        return results
-
-    def adapt_response(self, response: Response) -> Response:
-        """Same as :meth:`XMLFeedSpider.adapt_response`."""
-        return response
-
     def parse_row(self, response: Response, row: dict[str, str]) -> Any:
         """Handle *row*, a row of *response* as a dict with a key for each
         provided (or detected) header of the CSV file.
@@ -229,14 +233,9 @@ class CSVFeedSpider(Spider):
         raise NotImplementedError
 
     async def parse_rows(self, response: Response) -> AsyncIterator[Any]:
-        for row in csviter(
-            response, self.delimiter, self.headers, quotechar=self.quotechar
-        ):
-            ret = iterate_spider_output(
-                await _await_spider_output(self.parse_row(response, row))
-            )
-            for result_item in self.process_results(response, ret):
-                yield result_item
+        rows = csviter(response, self.delimiter, self.headers, quotechar=self.quotechar)
+        async for result in self._parse_entries(response, rows, self.parse_row):
+            yield result
 
     def _parse(self, response: Response, **kwargs: Any) -> Any:
         response = self.adapt_response(response)
