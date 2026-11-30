@@ -897,7 +897,7 @@ class FeedExporter:
             # In this case, the file is not stored, so no processing is required.
             return
 
-        logmsg = f"{slot.format} feed ({slot.itemcount} items) in: {slot.uri}"
+        feed_description = f"{slot.format} feed ({slot.itemcount} items) in: {slot.uri}"
         slot_type = type(slot.storage).__name__
         self.crawler.stats.inc_value(
             f"feedexport/item_count/{slot_type}", slot.itemcount
@@ -910,12 +910,12 @@ class FeedExporter:
         except Exception:
             logger.exception(
                 "Error storing %s",
-                logmsg,
+                feed_description,
                 extra={"spider": spider},
             )
             self.crawler.stats.inc_value(f"feedexport/failed_count/{slot_type}")
         else:
-            logger.info("Stored %s", logmsg, extra={"spider": spider})
+            logger.info("Stored %s", feed_description, extra={"spider": spider})
             self.crawler.stats.inc_value(f"feedexport/success_count/{slot_type}")
 
         await self.crawler.signals.send_catch_log_async(
@@ -993,20 +993,20 @@ class FeedExporter:
                 # this feed still cover the same items as those of any other
                 # feed.
                 slot.itemcount += 1
-                # create new slot for each slot with itemcount == FEED_EXPORT_BATCH_ITEM_COUNT and close the old one
-                if (
-                    self.feeds[slot.uri_template]["batch_item_count"]
-                    and slot.itemcount
-                    >= self.feeds[slot.uri_template]["batch_item_count"]
-                ):
+                feed_options = self.feeds[slot.uri_template]
+                batch_item_count = feed_options["batch_item_count"]
+                is_batch_full = bool(batch_item_count) and (
+                    slot.itemcount >= batch_item_count
+                )
+                if is_batch_full:
                     uri_params = self._get_uri_params(
-                        spider, self.feeds[slot.uri_template]["uri_params"], slot
+                        spider, feed_options["uri_params"], slot
                     )
                     self._schedule_slot_close(slot, spider)
                     slot = self._start_new_batch(  # noqa: PLW2901
                         batch_id=slot.batch_id + 1,
                         uri=apply_uri_params(slot.uri_template, uri_params),
-                        feed_options=self.feeds[slot.uri_template],
+                        feed_options=feed_options,
                         spider=spider,
                         uri_template=slot.uri_template,
                     )
@@ -1105,12 +1105,12 @@ class FeedExporter:
         params["time"] = utc_now.replace(microsecond=0).isoformat().replace(":", "-")
         params["batch_time"] = utc_now.isoformat().replace(":", "-")
         params["batch_id"] = slot.batch_id + 1 if slot is not None else 1
-        uripar_function: UriParamsCallableT = (
+        process_uri_params: UriParamsCallableT = (
             load_object(uri_params_function)
             if uri_params_function
             else lambda params, _: params
         )
-        new_params = uripar_function(params, spider)
+        new_params = process_uri_params(params, spider)
         return new_params if new_params is not None else params
 
     def _load_filter(self, feed_options: dict[str, Any]) -> ItemFilter:
