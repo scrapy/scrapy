@@ -664,6 +664,15 @@ class FeedSlot:
             await _maybe_coroutine(self.exporter.finish_exporting)
             self._exporting = False
 
+    def _get_file(self) -> IO[bytes]:
+        """Return the file to pass to the storage, finishing any
+        post-processing first."""
+        assert self.file
+        if isinstance(self.file, PostProcessingManager):
+            self.file.close()
+            return self.file.file
+        return self.file
+
 
 class FeedExporter:
     @classmethod
@@ -874,14 +883,6 @@ class FeedExporter:
         self._pending_close_tasks.remove(aw)
         return result
 
-    @staticmethod
-    def _get_file(slot_: FeedSlot) -> IO[bytes]:
-        assert slot_.file
-        if isinstance(slot_.file, PostProcessingManager):
-            slot_.file.close()
-            return slot_.file.file
-        return slot_.file
-
     async def _close_slot(self, slot: FeedSlot, spider: Spider) -> None:
         if slot._skipped:
             return
@@ -903,7 +904,7 @@ class FeedExporter:
             f"feedexport/item_count/{slot_type}", slot.itemcount
         )
         try:
-            await ensure_awaitable(slot.storage.store(self._get_file(slot)))
+            await ensure_awaitable(slot.storage.store(slot._get_file()))
         except FileExistsError:
             self._skip(slot)
             self.crawler.stats.inc_value(f"feedexport/failed_count/{slot_type}")
