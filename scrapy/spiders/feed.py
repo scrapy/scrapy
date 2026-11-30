@@ -8,6 +8,7 @@ See documentation in docs/topics/spiders.rst
 from __future__ import annotations
 
 import warnings
+from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Literal
 
 from scrapy.exceptions import NotSupported, ScrapyDeprecationWarning
@@ -160,34 +161,62 @@ class XMLFeedSpider(_FeedSpider):
 
     def _parse(self, response: Response, **kwargs: Any) -> Any:
         response = self.adapt_response(response)
-        nodes: Iterable[Selector]
-        if self.iterator == "iternodes":
-            nodes = self._iternodes(response)
-        elif self.iterator == "xml":
-            if not isinstance(response, TextResponse):
-                raise ValueError("Response content isn't text")
-            selector = Selector(response, type="xml")
-            self._register_namespaces(selector)
-            nodes = selector.xpath(f"//{self.itertag}")
-        elif self.iterator == "html":
-            if not isinstance(response, TextResponse):
-                raise ValueError("Response content isn't text")
-            selector = Selector(response, type="html")
-            self._register_namespaces(selector)
-            nodes = selector.xpath(f"//{self.itertag}")
-        else:
-            raise NotSupported("Unsupported node iterator")
-
+        try:
+            node_iterator = _NODE_ITERATORS[self.iterator]
+        except KeyError:
+            raise NotSupported("Unsupported node iterator") from None
+        nodes = node_iterator.iter_nodes(self, response)
         return self.parse_nodes(response, nodes)
-
-    def _iternodes(self, response: Response) -> Iterable[Selector]:
-        for node in xmliter_lxml(response, self.itertag):
-            self._register_namespaces(node)
-            yield node
 
     def _register_namespaces(self, selector: Selector) -> None:
         for prefix, uri in self.namespaces:
             selector.register_namespace(prefix, uri)
+
+
+class _NodeIterator(ABC):
+    """Strategy for finding the nodes of a feed that match
+    :attr:`XMLFeedSpider.itertag`."""
+
+    @abstractmethod
+    def iter_nodes(
+        self, spider: XMLFeedSpider, response: Response
+    ) -> Iterable[Selector]:
+        raise NotImplementedError
+
+
+class _LxmlNodeIterator(_NodeIterator):
+    """Find nodes incrementally, without loading the whole feed into memory."""
+
+    def iter_nodes(
+        self, spider: XMLFeedSpider, response: Response
+    ) -> Iterable[Selector]:
+        for node in xmliter_lxml(response, spider.itertag):
+            spider._register_namespaces(node)
+            yield node
+
+
+class _SelectorNodeIterator(_NodeIterator):
+    """Find nodes by parsing the whole feed with a :class:`~scrapy.Selector`
+    of the specified *selector_type*."""
+
+    def __init__(self, selector_type: Literal["html", "xml"]):
+        self._selector_type = selector_type
+
+    def iter_nodes(
+        self, spider: XMLFeedSpider, response: Response
+    ) -> Iterable[Selector]:
+        if not isinstance(response, TextResponse):
+            raise ValueError("Response content isn't text")
+        selector = Selector(response, type=self._selector_type)
+        spider._register_namespaces(selector)
+        return selector.xpath(f"//{spider.itertag}")
+
+
+_NODE_ITERATORS: dict[str, _NodeIterator] = {
+    "iternodes": _LxmlNodeIterator(),
+    "xml": _SelectorNodeIterator("xml"),
+    "html": _SelectorNodeIterator("html"),
+}
 
 
 class CSVFeedSpider(_FeedSpider):
