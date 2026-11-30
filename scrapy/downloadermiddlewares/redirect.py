@@ -31,6 +31,55 @@ logger = logging.getLogger(__name__)
 # RedirectMiddleware.
 _STANDARD_HTTP_CODES = frozenset({301, 302, 303, 307, 308})
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+_Origin = tuple[str, str | None, int | None]
+
+
+def _get_origin(request: Request) -> _Origin:
+    """Return the scheme, host and port of *request*, using the default port
+    of the scheme if the URL does not specify one."""
+    parsed_url = urlparse_cached(request)
+    port = parsed_url.port or _DEFAULT_PORTS.get(parsed_url.scheme)
+    return parsed_url.scheme, parsed_url.hostname, port
+
+
+def _should_drop_cookie_header(source: _Origin, target: _Origin) -> bool:
+    source_scheme, source_host, _ = source
+    target_scheme, target_host, _ = target
+    is_scheme_downgrade = target_scheme not in {source_scheme, "https"}
+    return is_scheme_downgrade or source_host != target_host
+
+
+def _should_drop_authorization_header(source: _Origin, target: _Origin) -> bool:
+    # https://fetch.spec.whatwg.org/#ref-for-cors-non-wildcard-request-header-name
+    return source != target
+
+
+def _remove_proxy(request: Request) -> None:
+    request.meta.pop("proxy", None)
+    request.meta.pop("_auth_proxy", None)
+    request.headers.pop(b"Proxy-Authorization", None)
+
+
+def _remove_cross_origin_credentials(
+    source_request: Request, redirect_request: Request
+) -> None:
+    """Remove the Cookie and Authorization headers from *redirect_request* if
+    sending them to its URL could leak them."""
+    has_cookie_header = "Cookie" in redirect_request.headers
+    has_authorization_header = "Authorization" in redirect_request.headers
+    if not (has_cookie_header or has_authorization_header):
+        return
+    source = _get_origin(source_request)
+    target = _get_origin(redirect_request)
+    if has_cookie_header and _should_drop_cookie_header(source, target):
+        del redirect_request.headers["Cookie"]
+    if has_authorization_header and _should_drop_authorization_header(
+        source, target
+    ):
+        del redirect_request.headers["Authorization"]
+
 
 class BaseRedirectMiddleware:
     crawler: Crawler
@@ -137,47 +186,9 @@ class BaseRedirectMiddleware:
             cookies=None,
         )
         if redirect_request.meta.pop("_scheme_proxy", False):
-            redirect_request.meta.pop("proxy", None)
-            redirect_request.meta.pop("_auth_proxy", None)
-            redirect_request.headers.pop(b"Proxy-Authorization", None)
-
-        has_cookie_header = "Cookie" in redirect_request.headers
-        has_authorization_header = "Authorization" in redirect_request.headers
-        if has_cookie_header or has_authorization_header:
-            default_ports = {"http": 80, "https": 443}
-
-            parsed_source_request = urlparse_cached(source_request)
-            source_scheme, source_host, source_port = (
-                parsed_source_request.scheme,
-                parsed_source_request.hostname,
-                parsed_source_request.port
-                or default_ports.get(parsed_source_request.scheme),
-            )
-
-            parsed_redirect_request = urlparse_cached(redirect_request)
-            redirect_scheme, redirect_host, redirect_port = (
-                parsed_redirect_request.scheme,
-                parsed_redirect_request.hostname,
-                parsed_redirect_request.port
-                or default_ports.get(parsed_redirect_request.scheme),
-            )
-
-            if has_cookie_header and (
-                redirect_scheme not in {source_scheme, "https"}
-                or source_host != redirect_host
-            ):
-                del redirect_request.headers["Cookie"]
-
-            # https://fetch.spec.whatwg.org/#ref-for-cors-non-wildcard-request-header-name
-            if has_authorization_header and (
-                source_scheme != redirect_scheme
-                or source_host != redirect_host
-                or source_port != redirect_port
-            ):
-                del redirect_request.headers["Authorization"]
-
+            _remove_proxy(redirect_request)
+        _remove_cross_origin_credentials(source_request, redirect_request)
         self.handle_referer(redirect_request, response)
-
         return redirect_request
 
     def _redirect_request_using_get(
