@@ -75,9 +75,7 @@ def _remove_cross_origin_credentials(
     target = _get_origin(redirect_request)
     if has_cookie_header and _should_drop_cookie_header(source, target):
         del redirect_request.headers["Cookie"]
-    if has_authorization_header and _should_drop_authorization_header(
-        source, target
-    ):
+    if has_authorization_header and _should_drop_authorization_header(source, target):
         del redirect_request.headers["Authorization"]
 
 
