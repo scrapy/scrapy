@@ -703,30 +703,14 @@ class FeedExporter:
                 category=ScrapyDeprecationWarning,
                 stacklevel=2,
             )
-            uri = self.settings["FEED_URI"]
-            # handle pathlib.Path objects
-            uri = str(uri.absolute()) if isinstance(uri, Path) else str(uri)
-            feed_options = {"format": self.settings["FEED_FORMAT"]}
-            self.feeds[uri] = feed_complete_default_values_from_settings(
-                feed_options, self.settings, uri
+            self._add_feed(
+                self.settings["FEED_URI"], {"format": self.settings["FEED_FORMAT"]}
             )
-            self.filters[uri] = self._load_filter(feed_options)
-            self.processors[uri] = self._load_processor(feed_options)
         # End: Backward compatibility for FEED_URI and FEED_FORMAT settings
 
         # 'FEEDS' setting takes precedence over 'FEED_URI'
         for settings_uri, feed_options in self.settings.getdict("FEEDS").items():
-            # handle pathlib.Path objects
-            uri = (
-                str(settings_uri.absolute())
-                if isinstance(settings_uri, Path)
-                else str(settings_uri)
-            )
-            self.feeds[uri] = feed_complete_default_values_from_settings(
-                feed_options, self.settings, uri
-            )
-            self.filters[uri] = self._load_filter(feed_options)
-            self.processors[uri] = self._load_processor(feed_options)
+            self._add_feed(settings_uri, feed_options)
 
         self.storages: dict[str, type[FeedStorageProtocol]] = self._load_components(
             "FEED_STORAGES"
@@ -754,6 +738,16 @@ class FeedExporter:
                 raise NotConfigured
             if not self._exporter_supported(feed_options["format"]):
                 raise NotConfigured
+
+    def _add_feed(self, uri: str | Path, feed_options: dict[str, Any]) -> None:
+        """Register the feed with the specified *uri* and *feed_options*,
+        filling in missing options from settings."""
+        uri = str(uri.absolute()) if isinstance(uri, Path) else str(uri)
+        self.feeds[uri] = feed_complete_default_values_from_settings(
+            feed_options, self.settings, uri
+        )
+        self.filters[uri] = self._load_filter(feed_options)
+        self.processors[uri] = self._load_processor(feed_options)
 
     def open_spider(self, spider: Spider) -> None:
         self._slots_initialized = False
