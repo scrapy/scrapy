@@ -674,6 +674,38 @@ class FeedSlot:
         return self.file
 
 
+class _BackgroundTasks:
+    """Run coroutines without waiting for them, keeping track of those still
+    running so that they can be awaited later."""
+
+    def __init__(self) -> None:
+        self._pending: list[asyncio.Task[None] | Deferred[None]] = []
+
+    def start(self, coro: Coroutine[Any, Any, None]) -> None:
+        if is_asyncio_available():
+            task = asyncio.create_task(coro)
+            self._pending.append(task)
+            task.add_done_callback(self._pending.remove)
+        else:
+            dfd = deferred_from_coro(coro)
+            self._pending.append(dfd)
+            dfd.addBoth(self._untrack, dfd)
+
+    def _untrack(self, result: Any, dfd: Deferred[None]) -> Any:
+        self._pending.remove(dfd)
+        return result
+
+    async def wait(self) -> None:
+        """Wait until the tasks still running have finished."""
+        if self._pending:  # pragma: no branch
+            if is_asyncio_available():
+                await asyncio.wait(
+                    cast("list[asyncio.Task[None]]", list(self._pending))
+                )
+            else:
+                await DeferredList(cast("list[Deferred[None]]", list(self._pending)))
+
+
 class FeedExporter:
     @classmethod
     def from_crawler(cls, crawler: Crawler) -> Self:
@@ -693,7 +725,7 @@ class FeedExporter:
         self.slots: list[FeedSlot] = []
         self.filters: dict[str, ItemFilter] = {}
         self.processors: dict[str, _ItemProcessor | None] = {}
-        self._pending_close_tasks: list[asyncio.Task[None] | Deferred[None]] = []
+        self._slot_closing_tasks = _BackgroundTasks()
         # Item export may await user-defined code (e.g. an async def
         # export_item() method), while item_scraped signals are sent
         # concurrently (see the CONCURRENT_ITEMS setting). This lock prevents
@@ -848,40 +880,15 @@ class FeedExporter:
         for slot in self.slots:
             self._schedule_slot_close(slot, spider)
 
-        if self._pending_close_tasks:  # pragma: no branch
-            if is_asyncio_available():
-                await asyncio.wait(
-                    cast("list[asyncio.Task[None]]", list(self._pending_close_tasks))
-                )
-            else:
-                await DeferredList(
-                    cast("list[Deferred[None]]", list(self._pending_close_tasks))
-                )
+        await self._slot_closing_tasks.wait()
 
         # Send FEED_EXPORTER_CLOSED signal
         await self.crawler.signals.send_catch_log_async(signals.feed_exporter_closed)
 
-    def _schedule_slot_close(
-        self, slot: FeedSlot, spider: Spider
-    ) -> asyncio.Task[None] | Deferred[None]:
-        """Start closing the slot without waiting for it to finish, keeping
-        track of the pending work so that it can be awaited in
-        :meth:`close_spider` if it hasn't finished by then."""
-        aw: asyncio.Task[None] | Deferred[None]
-        coro = self._close_slot(slot, spider)
-        if is_asyncio_available():
-            aw = asyncio.create_task(coro)
-            self._pending_close_tasks.append(aw)
-            aw.add_done_callback(self._pending_close_tasks.remove)
-        else:
-            aw = deferred_from_coro(coro)
-            self._pending_close_tasks.append(aw)
-            aw.addBoth(self._untrack_pending_close_task, aw)
-        return aw
-
-    def _untrack_pending_close_task(self, result: Any, aw: Deferred[None]) -> Any:
-        self._pending_close_tasks.remove(aw)
-        return result
+    def _schedule_slot_close(self, slot: FeedSlot, spider: Spider) -> None:
+        """Start closing the slot without waiting for it to finish, so that
+        :meth:`close_spider` can wait for it if it hasn't finished by then."""
+        self._slot_closing_tasks.start(self._close_slot(slot, spider))
 
     async def _close_slot(self, slot: FeedSlot, spider: Spider) -> None:
         if slot._skipped:
