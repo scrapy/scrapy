@@ -1,6 +1,3 @@
-# pylint: disable=unsubscriptable-object,unsupported-membership-test
-# (too many false positives)
-
 import logging
 import re
 import textwrap
@@ -238,8 +235,8 @@ class TestBaseSettings:
         assert settings["number"] == 1
         assert settings["newnumber"] == 2
         settings.set("dict", '{"key": "newval", "newkey": "newval2"}')
-        assert settings["dict"]["key"] == "newval"
-        assert settings["dict"]["newkey"] == "newval2"
+        assert settings["dict"]["key"] == "newval"  # pylint: disable=unsubscriptable-object
+        assert settings["dict"]["newkey"] == "newval2"  # pylint: disable=unsubscriptable-object
 
     def test_delete(self):
         settings = BaseSettings({"key": None})
@@ -378,7 +375,7 @@ class TestBaseSettings:
         assert copy.get("TEST_LIST") == ["one", "two"]
 
         test_list_of_lists = self.settings.get("TEST_LIST_OF_LISTS")
-        test_list_of_lists[0].append("first_three")
+        test_list_of_lists[0].append("first_three")  # pylint: disable=unsubscriptable-object
         assert copy.get("TEST_LIST_OF_LISTS")[0] == ["first_one", "first_two"]
 
     def test_copy_to_dict(self):
