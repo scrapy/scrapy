@@ -6,9 +6,9 @@ import warnings
 from http.cookies import SimpleCookie
 from shlex import quote, split
 from typing import TYPE_CHECKING, Any, NoReturn
-from urllib.parse import urlparse
 
 from w3lib.http import basic_auth_header
+from w3lib.url import add_http_if_no_scheme
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -216,13 +216,9 @@ def curl_to_request_kwargs(
         else:
             raise ValueError(msg)
 
-    url = parsed_args.url
-
     # curl automatically prepends 'http' if the scheme is missing, but Request
     # needs the scheme to work
-    parsed_url = urlparse(url)
-    if not parsed_url.scheme:
-        url = "http://" + url
+    url = add_http_if_no_scheme(parsed_args.url)
 
     method = parsed_args.method or "GET"
 
