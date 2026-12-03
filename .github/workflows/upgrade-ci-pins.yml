@@ -47,9 +47,9 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           branch="upgrade-ci-pins-$(date +%Y-%m-%d)"
-          user_id="$(gh api "/users/$APP_SLUG[bot]" --jq .id)"
-          git config user.name "$APP_SLUG[bot]"
-          git config user.email "$user_id+$APP_SLUG[bot]@users.noreply.github.com"
+          user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "$user_id+${APP_SLUG}[bot]@users.noreply.github.com"
           git switch -c "$branch"
           git commit -am "Upgrade CI pins"
           git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$branch"

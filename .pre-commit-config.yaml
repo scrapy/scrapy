@@ -30,6 +30,10 @@ repos:
   rev: 0.15.0
   hooks:
     - id: sphinx-scrapy
+- repo: https://github.com/rhysd/actionlint
+  rev: v1.7.12
+  hooks:
+    - id: actionlint
 - repo: https://github.com/zizmorcore/zizmor-pre-commit
   rev: v1.32.0
   hooks:
