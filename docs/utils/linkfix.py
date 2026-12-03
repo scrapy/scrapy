@@ -36,7 +36,7 @@ def main():
 
     # For every line, fix the respective file
     for line in output_lines:
-        match = re.match(line_re, line)
+        match = line_re.match(line)
 
         if match:
             newfilename = match.group(1)
