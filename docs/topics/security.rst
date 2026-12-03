@@ -137,6 +137,14 @@ man-in-the-middle attacks), set:
 * **Con:** you can no longer scrape sites with misconfigured certificates
   without re-disabling verification for them.
 
+HTTPS proxies are verified separately through
+:setting:`DOWNLOAD_PROXY_VERIFY_CERTIFICATES`, which is enabled by default.
+This keeps proxy credentials from being sent to an untrusted proxy when
+:setting:`DOWNLOAD_VERIFY_CERTIFICATES` is disabled for the destination. Set
+:setting:`DOWNLOAD_PROXY_VERIFY_CERTIFICATES` to ``False`` only for proxies
+whose certificates cannot be verified, such as a test proxy with a self-signed
+certificate.
+
 .. _security-tls-protocols-ciphers:
 
 Protocol versions and ciphers

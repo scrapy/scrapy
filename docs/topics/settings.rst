@@ -1492,6 +1492,32 @@ when making a request and abort the request if the verification fails.
 
 .. seealso:: :ref:`security-certificate-verification`
 
+.. setting:: DOWNLOAD_PROXY_VERIFY_CERTIFICATES
+
+DOWNLOAD_PROXY_VERIFY_CERTIFICATES
+----------------------------------
+
+.. versionadded:: VERSION
+
+Default: ``True``
+
+Whether the HTTPS download handlers should verify the TLS certificate of an
+HTTPS proxy before sending requests through it, and abort the request if the
+verification fails.
+
+This is independent of :setting:`DOWNLOAD_VERIFY_CERTIFICATES`, which controls
+verification of the destination server certificate. Keeping proxy verification
+enabled prevents an untrusted proxy from intercepting proxy credentials even
+when destination certificate verification is disabled.
+
+.. note::
+
+    Handling of this setting needs to be implemented inside the :ref:`download
+    handler <topics-download-handlers>`, so it's not guaranteed to be supported
+    by all 3rd-party handlers.
+
+.. seealso:: :ref:`security-certificate-verification`
+
 .. setting:: DUPEFILTER_CLASS
 
 DUPEFILTER_CLASS

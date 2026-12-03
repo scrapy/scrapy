@@ -2049,7 +2049,10 @@ class TestHttpProxyBase(ABC):
 
     @asynccontextmanager
     async def get_dh(self) -> AsyncGenerator[DownloadHandlerProtocol]:
-        crawler = get_crawler(DefaultSpider)
+        crawler = get_crawler(
+            DefaultSpider,
+            {"DOWNLOAD_PROXY_VERIFY_CERTIFICATES": False},
+        )
         crawler.spider = crawler._create_spider()
         dh = build_from_crawler(self.download_handler_cls, crawler)
         try:
@@ -2136,6 +2139,9 @@ PROXY_KINDS = ["http", "https", "socks5"]
 
 class TestMitmProxyBase(ABC):
     handler_supports_socks: bool = False
+    # whether the handler supports verifying the proxy certificate separately
+    # from the destination certificate
+    handler_supports_proxy_verification: bool = False
     # whether the handler supports proxying to an IPv6 literal destination
     handler_supports_ipv6_destination: bool = True
     # address the proxy listens on, read by the proxy_server fixture
@@ -2339,6 +2345,31 @@ class TestMitmProxyBase(ABC):
     @staticmethod
     def _assert_got_response_code(code: int, log: str) -> None:
         assert str(log).count(f"Crawled ({code})") == 1
+
+    @pytest.mark.parametrize("proxy_server", ["https"], indirect=True)
+    @pytest.mark.parametrize(
+        "https_dest", [False, True], ids=["HTTP dest", "HTTPS dest"]
+    )
+    @coroutine_test
+    async def test_proxy_certificate_verification(
+        self,
+        proxy_server: str,
+        mockserver: MockServer,
+        https_dest: bool,
+    ) -> None:
+        """An untrusted HTTPS proxy certificate is rejected by default."""
+        if not self.handler_supports_proxy_verification:
+            pytest.skip("The handler does not verify proxy certificates separately")
+        settings = dict(self.settings_dict or {})
+        settings.pop("DOWNLOAD_PROXY_VERIFY_CERTIFICATES", None)
+        crawler = get_crawler(SingleRequestSpider, settings)
+        await crawler.crawl_async(
+            seed=mockserver.url("/status?n=200", is_secure=https_dest)
+        )
+        assert isinstance(crawler.spider, SingleRequestSpider)
+        failure = crawler.spider.meta.get("failure")
+        assert failure is not None
+        assert "certificate verify failed" in str(failure.value).lower()
 
     @staticmethod
     def _assert_got_auth_exception(log: str) -> None:

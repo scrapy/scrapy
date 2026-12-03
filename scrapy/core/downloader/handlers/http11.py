@@ -384,6 +384,11 @@ class HTTP11DownloadHandler(BaseHttpDownloadHandler):
         self._contextFactory: _PolicyForHTTPS = _load_context_factory_from_settings(
             crawler
         )
+        self._proxyContextFactory: _PolicyForHTTPS = (
+            _load_context_factory_from_settings(
+                crawler, verify_setting="DOWNLOAD_PROXY_VERIFY_CERTIFICATES"
+            )
+        )
         self._bind_address = crawler.settings.get("DOWNLOAD_BIND_ADDRESS")
         self._disconnect_timeout: int = 1
 
@@ -397,6 +402,7 @@ class HTTP11DownloadHandler(BaseHttpDownloadHandler):
 
         agent = _ScrapyAgent(
             contextFactory=self._contextFactory,
+            proxyContextFactory=self._proxyContextFactory,
             bindAddress=self._bind_address,
             pool=self._pool,
             maxsize=getattr(
@@ -771,6 +777,7 @@ class _TunnelingAgent(_BindAddressAgent):
         reactor: ReactorBase,
         proxyConf: tuple[str, int, tuple[tuple[str, str], ...], bool],
         contextFactory: _PolicyForHTTPS,
+        proxyContextFactory: _PolicyForHTTPS | None = None,
         connectTimeout: float | None = None,
         bindAddress: tuple[str, int] | None = None,
         pool: HTTPConnectionPool | None = None,
@@ -779,6 +786,9 @@ class _TunnelingAgent(_BindAddressAgent):
         super().__init__(reactor, contextFactory, connectTimeout, bindAddress, pool)
         self._proxyConf: tuple[str, int, tuple[tuple[str, str], ...], bool] = proxyConf
         self._contextFactory: _PolicyForHTTPS = contextFactory
+        self._proxyContextFactory: _PolicyForHTTPS = (
+            proxyContextFactory or contextFactory
+        )
         self._headersMaxsize: int = headersMaxsize
 
     def _getEndpoint(self, uri: URI) -> IStreamClientEndpoint:
@@ -807,7 +817,7 @@ class _TunnelingAgent(_BindAddressAgent):
         if proxyTLS:
             # Set up TLS with the proxy itself, so that the CONNECT request and
             # the tunneled traffic are sent over it (TLS-in-TLS).
-            proxyCreator = self._contextFactory.creatorForNetloc(
+            proxyCreator = self._proxyContextFactory.creatorForNetloc(
                 proxyHost.encode("ascii"), proxyPort
             )
             endpoint = wrapClientTLS(proxyCreator, endpoint)
@@ -897,6 +907,7 @@ class _ScrapyAgent:
         self,
         *,
         contextFactory: _PolicyForHTTPS,
+        proxyContextFactory: _PolicyForHTTPS | None = None,
         connectTimeout: float = 10,
         bindAddress: str | tuple[str, int] | None = None,
         pool: HTTPConnectionPool | None = None,
@@ -908,6 +919,9 @@ class _ScrapyAgent:
         tls_verbose_logging: bool = False,
     ):
         self._contextFactory: _PolicyForHTTPS = contextFactory
+        self._proxyContextFactory: _PolicyForHTTPS = (
+            proxyContextFactory or contextFactory
+        )
         self._connectTimeout: float = connectTimeout
         self._bindAddress: str | tuple[str, int] | None = bindAddress
         self._pool: HTTPConnectionPool | None = pool
@@ -953,6 +967,7 @@ class _ScrapyAgent:
                     reactor=reactor,
                     proxyConf=proxyConf,
                     contextFactory=self._contextFactory,
+                    proxyContextFactory=self._proxyContextFactory,
                     connectTimeout=timeout,
                     bindAddress=bindaddress,
                     pool=self._pool,
@@ -961,7 +976,7 @@ class _ScrapyAgent:
             return _ScrapyProxyAgent(
                 reactor=reactor,
                 proxyURI=proxy.encode("ascii"),
-                contextFactory=self._contextFactory,
+                contextFactory=self._proxyContextFactory,
                 connectTimeout=timeout,
                 bindAddress=bindaddress,
                 pool=self._pool,

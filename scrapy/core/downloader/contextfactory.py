@@ -95,6 +95,7 @@ class _ScrapyClientContextFactory(BrowserLikePolicyForHTTPS):
         crawler: Crawler,
         method: int | None = SSL.SSLv23_METHOD,  # noqa: S503
         *args: Any,
+        verify_certificates: bool | None = None,
         **kwargs: Any,
     ) -> Self:
         tls_verbose_logging: bool = crawler.settings.getbool(
@@ -108,7 +109,10 @@ class _ScrapyClientContextFactory(BrowserLikePolicyForHTTPS):
         )
         if tls_min_ver or tls_max_ver:
             method = None
-        verify_certificates = crawler.settings.getbool("DOWNLOAD_VERIFY_CERTIFICATES")
+        if verify_certificates is None:
+            verify_certificates = crawler.settings.getbool(
+                "DOWNLOAD_VERIFY_CERTIFICATES"
+            )
         return cls(  # type: ignore[misc]
             *args,
             method=method,
@@ -293,10 +297,15 @@ class _ScrapyCertificateOptions(CertificateOptions):
         return ctx
 
 
-def _load_context_factory_from_settings(crawler: Crawler) -> _PolicyForHTTPS:
+def _load_context_factory_from_settings(
+    crawler: Crawler,
+    *,
+    verify_setting: str = "DOWNLOAD_VERIFY_CERTIFICATES",
+) -> _PolicyForHTTPS:
     """Create an instance of :setting:`DOWNLOADER_CLIENTCONTEXTFACTORY`.
 
-    Also passes values of other relevant settings to the factory class.
+    Also passes values of other relevant settings to the factory class. The
+    certificate verification setting is read from *verify_setting*.
     """
     tls_method_setting: str = crawler.settings["DOWNLOADER_CLIENT_TLS_METHOD"]
     if tls_method_setting != "TLS":
@@ -309,17 +318,23 @@ def _load_context_factory_from_settings(crawler: Crawler) -> _PolicyForHTTPS:
         )
     tls_method = _openssl_methods[tls_method_setting]
     if crawler.settings["DOWNLOADER_CLIENTCONTEXTFACTORY"] == "SENTINEL":
-        context_factory_cls = _ScrapyClientContextFactory
-    else:  # pragma: no cover
-        warnings.warn(
-            "The 'DOWNLOADER_CLIENTCONTEXTFACTORY' setting is deprecated.",
-            category=ScrapyDeprecationWarning,
-            stacklevel=2,
+        return build_from_crawler(
+            _ScrapyClientContextFactory,
+            crawler,
+            method=tls_method,
+            verify_certificates=crawler.settings.getbool(verify_setting),
         )
-        context_factory_cls = load_object(
-            crawler.settings["DOWNLOADER_CLIENTCONTEXTFACTORY"]
-        )
-    return build_from_crawler(context_factory_cls, crawler, method=tls_method)
+    warnings.warn(  # pragma: no cover
+        "The 'DOWNLOADER_CLIENTCONTEXTFACTORY' setting is deprecated.",
+        category=ScrapyDeprecationWarning,
+        stacklevel=2,
+    )
+    context_factory_cls: type[_PolicyForHTTPS] = load_object(  # pragma: no cover
+        crawler.settings["DOWNLOADER_CLIENTCONTEXTFACTORY"]
+    )
+    return build_from_crawler(  # pragma: no cover
+        context_factory_cls, crawler, method=tls_method
+    )
 
 
 def load_context_factory_from_settings(

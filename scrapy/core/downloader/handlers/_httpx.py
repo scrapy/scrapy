@@ -104,6 +104,9 @@ class HttpxDownloadHandler(_Base):
         self._verify_certificates: bool = crawler.settings.getbool(
             "DOWNLOAD_VERIFY_CERTIFICATES"
         )
+        self._verify_proxy_certificates: bool = crawler.settings.getbool(
+            "DOWNLOAD_PROXY_VERIFY_CERTIFICATES"
+        )
         self._enable_h2: bool = crawler.settings.getbool("HTTPX_HTTP2_ENABLED")
         if self._enable_h2 and not HAS_HTTP2:  # pragma: no cover
             raise NotConfigured(
@@ -143,7 +146,7 @@ class HttpxDownloadHandler(_Base):
         proxy_headers: tuple[tuple[str, str], ...] = (),
     ) -> httpx.AsyncClient:
         if proxy_url:
-            if proxy_url.startswith("https:") and not self._verify_certificates:
+            if proxy_url.startswith("https:") and not self._verify_proxy_certificates:
                 proxy_ssl_context = _make_insecure_ssl_ctx()
             else:
                 proxy_ssl_context = None

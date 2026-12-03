@@ -91,6 +91,7 @@ pytestmark = pytest.mark.requires_reactor  # HTTP11DownloadHandler requires a re
 
 class HTTP11DownloadHandlerMixin:
     handler_supports_partial_response_on_timeout = True
+    handler_supports_proxy_verification = True
 
     @property
     def download_handler_cls(self) -> type[DownloadHandlerProtocol]:
@@ -102,7 +103,8 @@ class HTTP11DownloadHandlerMixin:
             "DOWNLOAD_HANDLERS": {
                 "http": "scrapy.core.downloader.handlers.http11.HTTP11DownloadHandler",
                 "https": "scrapy.core.downloader.handlers.http11.HTTP11DownloadHandler",
-            }
+            },
+            "DOWNLOAD_PROXY_VERIFY_CERTIFICATES": False,
         }
 
     handler_supports_custom_content_length = False

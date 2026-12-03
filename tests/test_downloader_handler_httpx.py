@@ -62,6 +62,7 @@ else:
 
 
 class HttpxDownloadHandlerMixin:
+    handler_supports_proxy_verification = True
     # httpx does not expose the response head size limit of its HTTP client, so
     # DOWNLOAD_HEADERS_MAXSIZE and DOWNLOAD_HEADERS_WARNSIZE do not apply. Over
     # HTTP/1.1 the limit is httpcore's MAX_INCOMPLETE_EVENT_SIZE (100 KiB),
@@ -79,7 +80,8 @@ class HttpxDownloadHandlerMixin:
             "DOWNLOAD_HANDLERS": {
                 "http": "scrapy.core.downloader.handlers._httpx.HttpxDownloadHandler",
                 "https": "scrapy.core.downloader.handlers._httpx.HttpxDownloadHandler",
-            }
+            },
+            "DOWNLOAD_PROXY_VERIFY_CERTIFICATES": False,
         }
 
 
