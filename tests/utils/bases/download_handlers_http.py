@@ -483,7 +483,7 @@ class TestHttpBase(ABC):
 
     async def _sent_header_names(
         self,
-        headers: list[tuple[str, str]],
+        headers: list[tuple[str, str | None]],
         settings_dict: dict[str, Any] | None = None,
         meta: dict[str, Any] | None = None,
     ) -> list[bytes]:
@@ -525,6 +525,14 @@ class TestHttpBase(ABC):
             meta={"header_order": []},
         )
         assert names == [b"X-A", b"X-B", b"X-C"]
+
+    @coroutine_test
+    async def test_wire_header_order_none(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", None), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["X-B", "X-C"]},
+        )
+        assert names == [b"X-C", b"X-A"]
 
     @coroutine_test
     async def test_server_receives_correct_request_body(
