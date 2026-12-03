@@ -481,6 +481,59 @@ class TestHttpBase(ABC):
         extra_headers = received_headers - allowed_headers
         assert not extra_headers, body["headers"]
 
+    async def _sent_header_names(
+        self,
+        headers: list[tuple[str, str | None]],
+        settings_dict: dict[str, Any] | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> list[bytes]:
+        """Return the names of *headers* as the server received them, in the
+        order it received them."""
+        if self.is_secure:
+            pytest.skip("RawHttpServer only supports plain HTTP")
+        wanted = {name.lower().encode() for name, _ in headers}
+        with RawHttpServer() as server:
+            request = Request(server.url, headers=headers, meta=meta)
+            async with self.get_dh(settings_dict) as download_handler:
+                await download_handler.download_request(request)
+        return [
+            name for name in server.request_header_names() if name.lower() in wanted
+        ]
+
+    @coroutine_test
+    async def test_wire_header_order_setting(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["x-c", "X-A"]},
+        )
+        assert names == [b"X-C", b"X-A", b"X-B"]
+
+    @coroutine_test
+    async def test_wire_header_order_meta(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["X-C"]},
+            meta={"header_order": ["X-B"]},
+        )
+        assert names == [b"X-B", b"X-A", b"X-C"]
+
+    @coroutine_test
+    async def test_wire_header_order_meta_empty(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["X-C"]},
+            meta={"header_order": []},
+        )
+        assert names == [b"X-A", b"X-B", b"X-C"]
+
+    @coroutine_test
+    async def test_wire_header_order_none(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", None), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["X-B", "X-C"]},
+        )
+        assert names == [b"X-C", b"X-A"]
+
     @coroutine_test
     async def test_server_receives_correct_request_body(
         self, mockserver: MockServer

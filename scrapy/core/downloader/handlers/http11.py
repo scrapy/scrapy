@@ -27,9 +27,13 @@ from twisted.python.failure import Failure
 from twisted.web._newclient import (
     HEADER,
     STATUS,
+    BadHeaders,
     HTTP11ClientProtocol,
     HTTPClientParser,
+    _ensureValidMethod,
+    _ensureValidURI,
 )
+from twisted.web._newclient import Request as TxRequest
 from twisted.web.client import (
     URI,
     Agent,
@@ -57,6 +61,7 @@ from scrapy.exceptions import (
     StopDownload,
 )
 from scrapy.http import Headers, Response
+from scrapy.http.headers import _sort_header_items
 from scrapy.utils._download_handlers import (
     check_stop_download,
     get_dataloss_msg,
@@ -79,11 +84,10 @@ from ._base_http import BaseHttpDownloadHandler
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from twisted.internet.base import ReactorBase
-    from twisted.internet.interfaces import IAddress, IConsumer, IProtocol
-    from twisted.web._newclient import Request as TxRequest
+    from twisted.internet.interfaces import IAddress, IConsumer, IProtocol, ITransport
 
     from scrapy.core.downloader.contextfactory import _PolicyForHTTPS
     from scrapy.crawler import Crawler
@@ -201,10 +205,79 @@ class _LenientHTTPClientParser(HTTPClientParser):
             self._partialHeader.append(line)  # type: ignore[union-attr]
 
 
+class _ScrapyTxHeaders(TxHeaders):
+    """Twisted headers that also keep the header names as Scrapy spelled them,
+    keyed by lowercase name, and the lowercase header order to write them in.
+
+    Twisted changes the case of the header names it stores, so
+    :class:`_ScrapyTxRequest` uses these to write the header block.
+    """
+
+    def __init__(
+        self,
+        rawHeaders: Any = None,
+        names: dict[bytes, bytes] | None = None,
+        order: tuple[bytes, ...] = (),
+    ):
+        super().__init__(rawHeaders)
+        self._names: dict[bytes, bytes] = names or {}
+        self._order: tuple[bytes, ...] = order
+
+    def copy(self) -> _ScrapyTxHeaders:
+        # Agent._requestWithEndpoint() copies headers to add Host.
+        return _ScrapyTxHeaders(
+            dict(self.getAllRawHeaders()), names=self._names, order=self._order
+        )
+
+
+class _ScrapyTxRequest(TxRequest):
+    """Request that writes header names as Scrapy spelled them, in the
+    configured header order.
+
+    Based on twisted.web._newclient.Request._writeHeaders(). Headers that
+    Twisted generates (Content-Length or Transfer-Encoding, Connection) are
+    only written if the request headers do not set them already.
+    """
+
+    def _writeHeaders(self, transport: ITransport, TEorCL: bytes | None) -> None:
+        headers = cast("_ScrapyTxHeaders", self.headers)
+        if len(headers.getRawHeaders(b"Host", ())) != 1:
+            raise BadHeaders("Exactly one Host header required")
+
+        items: list[tuple[bytes, Sequence[bytes]]] = [
+            (headers._names.get(name.lower(), name), values)
+            for name, values in headers.getAllRawHeaders()
+        ]
+        set_names = {name.lower() for name, _ in items}
+        generated: list[tuple[bytes, Sequence[bytes]]] = []
+        if not self.persistent and b"connection" not in set_names:
+            generated.append((b"Connection", [b"close"]))
+        if TEorCL is not None and not set_names & {
+            b"content-length",
+            b"transfer-encoding",
+        }:
+            name, value = TEorCL.rstrip(b"\r\n").split(b": ", 1)
+            generated.append((name, [value]))
+
+        lines = [
+            b" ".join(
+                [
+                    _ensureValidMethod(self.method),
+                    _ensureValidURI(self.uri),
+                    b"HTTP/1.1\r\n",
+                ]
+            )
+        ]
+        for name, values in _sort_header_items(generated + items, headers._order):
+            lines.extend(name + b": " + value + b"\r\n" for value in values)
+        lines.append(b"\r\n")
+        transport.writeSequence(lines)
+
+
 class _ScrapyHTTP11ClientProtocol(HTTP11ClientProtocol):
     """:class:`~twisted.web._newclient.HTTP11ClientProtocol` subclass that
-    parses responses with :class:`_LenientHTTPClientParser` and limits the size
-    of response headers."""
+    parses responses with :class:`_LenientHTTPClientParser`, limits the size
+    of response headers and writes requests with :class:`_ScrapyTxRequest`."""
 
     def __init__(
         self,
@@ -217,6 +290,14 @@ class _ScrapyHTTP11ClientProtocol(HTTP11ClientProtocol):
         self._headers_warnsize: int = headers_warnsize
 
     def request(self, request: TxRequest) -> Deferred[IResponse]:
+        request = _ScrapyTxRequest._construct(  # type: ignore[no-untyped-call]
+            request.method,
+            request.uri,
+            request.headers,
+            request.bodyProducer,
+            request.persistent,
+            request._parsedURI,
+        )
         previous_parser = self._parser
         d: Deferred[IResponse] = super().request(request)
         # super() builds a new response parser for every request it accepts, so
@@ -409,6 +490,7 @@ class HTTP11DownloadHandler(BaseHttpDownloadHandler):
             fail_on_dataloss=self._fail_on_dataloss,
             crawler=self._crawler,
             tls_verbose_logging=self._tls_verbose_logging,
+            header_order=self._get_header_order(request),
         )
         try:
             with wrap_twisted_exceptions():
@@ -906,6 +988,7 @@ class _ScrapyAgent:
         fail_on_dataloss: bool = True,
         crawler: Crawler,
         tls_verbose_logging: bool = False,
+        header_order: tuple[bytes, ...] = (),
     ):
         self._contextFactory: _PolicyForHTTPS = contextFactory
         self._connectTimeout: float = connectTimeout
@@ -918,6 +1001,7 @@ class _ScrapyAgent:
         self._txresponse: TxResponse | None = None
         self._crawler: Crawler = crawler
         self._tls_verbose_logging: bool = tls_verbose_logging
+        self._header_order: tuple[bytes, ...] = header_order
 
     def _get_agent(self, request: Request, timeout: float) -> Agent:
         from twisted.internet import reactor
@@ -984,7 +1068,10 @@ class _ScrapyAgent:
         # request details
         url = urldefrag(request.url)[0]
         method = request.method.encode()
-        headers = TxHeaders()
+        headers = _ScrapyTxHeaders(
+            names={name.lower(): name for name, _ in request.headers.raw},
+            order=self._header_order,
+        )
         for raw_name, raw_value in request.headers.raw:
             headers.addRawHeader(raw_name, raw_value)
         if isinstance(agent, _TunnelingAgent):
@@ -995,6 +1082,7 @@ class _ScrapyAgent:
             # not to pass them on to the target server
             for name, value in get_proxy_headers(request):
                 headers.addRawHeader(name, value)
+                headers._names.setdefault(name.lower().encode(), name.encode())
         bodyproducer = _RequestBodyProducer(request.body) if request.body else None
         body_file = request.meta.get("body_file")
         bodybuf: BinaryIO = Path(body_file).open("wb") if body_file else BytesIO()

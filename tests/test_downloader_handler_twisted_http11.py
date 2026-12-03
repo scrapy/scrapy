@@ -20,10 +20,9 @@ from twisted.internet.interfaces import (
 from twisted.internet.protocol import Factory, Protocol
 from twisted.internet.testing import MemoryReactorClock, StringTransport
 from twisted.python.failure import Failure
+from twisted.web._newclient import BadHeaders, RequestNotSent
 from twisted.web._newclient import Request as TxClientRequest
-from twisted.web._newclient import RequestNotSent
 from twisted.web.client import URI, BrowserLikePolicyForHTTPS
-from twisted.web.http_headers import Headers as TxHeaders
 from zope.interface import implementer
 
 try:
@@ -39,6 +38,8 @@ from scrapy.core.downloader.handlers.http11 import (
     TunnelError,
     _ScrapyAgent,
     _ScrapyHTTP11ClientProtocol,
+    _ScrapyTxHeaders,
+    _ScrapyTxRequest,
     _tunnel_request_data,
     _TunnelEndpoint,
     _TunnelingAgent,
@@ -58,6 +59,7 @@ from scrapy.utils.misc import build_from_crawler
 from scrapy.utils.spider import DefaultSpider
 from scrapy.utils.test import get_crawler
 from tests import NON_EXISTING_RESOLVABLE
+from tests.mockserver.raw_http import RawHttpServer
 from tests.mockserver.utils import _free_port
 from tests.utils import ipv6_loopback_available
 from tests.utils.bases.download_handlers_http import (
@@ -105,8 +107,6 @@ class HTTP11DownloadHandlerMixin:
             }
         }
 
-    handler_supports_custom_content_length = False
-    handler_request_header_name_case: HeaderNameCase = "canonical"
     handler_response_header_name_case: HeaderNameCase = "canonical"
 
 
@@ -606,7 +606,7 @@ class TestScrapyHTTP11ClientProtocol:
     @staticmethod
     def _get_request() -> TxClientRequest:
         return TxClientRequest(
-            b"GET", b"/", TxHeaders({b"host": [b"example.com"]}), None
+            b"GET", b"/", _ScrapyTxHeaders({b"host": [b"example.com"]}), None
         )
 
     def test_parser_is_limited(self) -> None:
@@ -742,3 +742,186 @@ class TestTunnelingErrors:
         async with _get_dh() as dh:
             with pytest.raises(CannotResolveHostError):
                 await dh.download_request(request)
+
+
+async def _send(
+    request_kwargs: dict[str, Any],
+    settings_dict: dict[str, Any] | None = None,
+    *,
+    via_proxy: bool = False,
+) -> RawHttpServer:
+    with RawHttpServer() as server:
+        if via_proxy:
+            request_kwargs.setdefault("meta", {})["proxy"] = server.url
+        else:
+            request_kwargs.setdefault("url", server.url + "/path")
+        async with _get_dh(settings_dict) as dh:
+            await dh.download_request(Request(**request_kwargs))
+    return server
+
+
+def _header_lines(server: RawHttpServer) -> list[tuple[bytes, bytes]]:
+    lines = server.request_heads[-1].split(b"\r\n")[1:]
+    return [
+        (name, value) for name, _, value in (line.partition(b": ") for line in lines)
+    ]
+
+
+class TestWireHeaders:
+    @coroutine_test
+    async def test_default_order_get(self) -> None:
+        server = await _send({"headers": {"X-A": "1"}})
+        assert server.request_header_names() == [b"X-A", b"Host"]
+
+    @coroutine_test
+    async def test_default_order_post(self) -> None:
+        server = await _send(
+            {"method": "POST", "body": b"abc", "headers": {"X-A": "1"}}
+        )
+        assert _header_lines(server) == [
+            (b"Content-Length", b"3"),
+            (b"X-A", b"1"),
+            (b"Host", server.url.removeprefix("http://").encode()),
+        ]
+
+    @coroutine_test
+    async def test_order_places_generated_headers(self) -> None:
+        server = await _send(
+            {
+                "method": "POST",
+                "body": b"abc",
+                "headers": [("X-B", "2"), ("X-A", "1")],
+            },
+            {"REQUEST_HEADER_ORDER": ["host", "X-A", "Content-Length"]},
+        )
+        assert server.request_header_names() == [
+            b"Host",
+            b"X-A",
+            b"Content-Length",
+            b"X-B",
+        ]
+
+    @coroutine_test
+    async def test_explicit_host_keeps_position_and_case(self) -> None:
+        with RawHttpServer() as server:
+            host = server.url.removeprefix("http://")
+            request = Request(
+                server.url, headers=[("X-A", "1"), ("host", host), ("X-B", "2")]
+            )
+            async with _get_dh() as dh:
+                await dh.download_request(request)
+        assert server.request_header_names() == [b"X-A", b"host", b"X-B"]
+
+    @coroutine_test
+    async def test_post_user_content_length_sent_as_written(self) -> None:
+        server = await _send(
+            {
+                "method": "POST",
+                "body": b"abc",
+                "headers": [("X-A", "1"), ("content-length", "3")],
+            }
+        )
+        assert _header_lines(server) == [
+            (b"X-A", b"1"),
+            (b"content-length", b"3"),
+            (b"Host", server.url.removeprefix("http://").encode()),
+        ]
+
+    @coroutine_test
+    async def test_get_user_content_length_kept(self) -> None:
+        server = await _send({"headers": {"Content-Length": "0"}})
+        assert _header_lines(server)[0] == (b"Content-Length", b"0")
+        assert server.request_header_names().count(b"Content-Length") == 1
+
+    @coroutine_test
+    async def test_proxy(self) -> None:
+        server = await _send(
+            {
+                "url": "http://example.com/path",
+                "headers": [("x-b", "2"), ("X-A", "1")],
+                "meta": {
+                    "header_order": ["X-A"],
+                    "proxy_headers": {"x-PROXY-id": "3"},
+                },
+            },
+            via_proxy=True,
+        )
+        assert (
+            server.request_heads[-1].split(b"\r\n")[0]
+            == b"GET http://example.com/path HTTP/1.1"
+        )
+        assert _header_lines(server) == [
+            (b"X-A", b"1"),
+            (b"x-b", b"2"),
+            (b"x-PROXY-id", b"3"),
+            (b"Host", b"example.com"),
+        ]
+
+
+class _FakeTransport:
+    def __init__(self) -> None:
+        self.data = b""
+
+    def writeSequence(self, data: list[bytes]) -> None:
+        self.data += b"".join(data)
+
+
+class TestScrapyTxRequest:
+    def test_headers_copy(self) -> None:
+        headers = _ScrapyTxHeaders(
+            {b"x-a": [b"1"]}, names={b"x-a": b"x-a"}, order=(b"x-a",)
+        )
+        copy = headers.copy()
+        assert isinstance(copy, _ScrapyTxHeaders)
+        assert copy._names == headers._names
+        assert copy._order == headers._order
+        assert list(copy.getAllRawHeaders()) == list(headers.getAllRawHeaders())
+
+    @pytest.mark.parametrize(
+        ("user_headers", "te_or_cl", "persistent", "expected"),
+        [
+            ({}, None, False, b"Connection: close\r\nHost: example.com\r\n"),
+            (
+                {b"connection": [b"keep-alive"]},
+                None,
+                False,
+                b"Host: example.com\r\nconnection: keep-alive\r\n",
+            ),
+            (
+                {},
+                b"Transfer-Encoding: chunked\r\n",
+                True,
+                b"Transfer-Encoding: chunked\r\nHost: example.com\r\n",
+            ),
+            (
+                {b"transfer-encoding": [b"chunked"]},
+                b"Content-Length: 3\r\n",
+                True,
+                b"Host: example.com\r\ntransfer-encoding: chunked\r\n",
+            ),
+        ],
+    )
+    def test_generated_headers(
+        self,
+        user_headers: dict[bytes, list[bytes]],
+        te_or_cl: bytes | None,
+        persistent: bool,
+        expected: bytes,
+    ) -> None:
+        headers = _ScrapyTxHeaders(
+            {b"Host": [b"example.com"], **user_headers},
+            names={name.lower(): name for name in [b"Host", *user_headers]},
+        )
+        request = _ScrapyTxRequest(  # type: ignore[no-untyped-call]
+            b"GET", b"/", headers, None, persistent=persistent
+        )
+        transport = _FakeTransport()
+        request._writeHeaders(transport, te_or_cl)
+        assert transport.data == b"GET / HTTP/1.1\r\n" + expected + b"\r\n"
+
+    def test_host_required(self) -> None:
+        request = _ScrapyTxRequest(  # type: ignore[no-untyped-call]
+            b"GET", b"/", _ScrapyTxHeaders(), None, persistent=True
+        )
+        with pytest.raises(BadHeaders):
+            request._writeHeaders(_FakeTransport(), None)

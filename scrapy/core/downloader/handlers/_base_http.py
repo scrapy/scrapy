@@ -5,6 +5,8 @@ import sys
 from abc import ABC
 from typing import TYPE_CHECKING
 
+from scrapy.utils._download_handlers import get_header_order, normalize_header_order
+
 from .base import BaseDownloadHandler
 
 try:
@@ -14,6 +16,7 @@ except ImportError:
     resource = None  # type: ignore[assignment]
 
 if TYPE_CHECKING:
+    from scrapy import Request
     from scrapy.crawler import Crawler
     from scrapy.settings import BaseSettings
 
@@ -78,3 +81,9 @@ class BaseHttpDownloadHandler(BaseDownloadHandler, ABC):
         self._keepalive_timeout: float = crawler.settings.getfloat(
             "CONNECTION_KEEPALIVE_TIMEOUT"
         )
+        self._header_order: tuple[bytes, ...] = normalize_header_order(
+            crawler.settings.getlist("REQUEST_HEADER_ORDER")
+        )
+
+    def _get_header_order(self, request: Request) -> tuple[bytes, ...]:
+        return get_header_order(request, self._header_order)
