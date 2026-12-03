@@ -244,7 +244,10 @@ async def test_delay_meta_stale_deadline() -> None:
     assert delay - _DELAY_TOLERANCE <= elapsed < 2 * delay
 
 
-def _downloader_clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+@coroutine_test
+async def test_download_delay_drawn_once_per_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clock = Clock()
     clock.advance(1000)
     monkeypatch.setattr("scrapy.core.downloader.monotonic", clock.seconds)
@@ -252,16 +255,6 @@ def _downloader_clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
         "scrapy.core.downloader.call_later",
         lambda *args: CallLaterResult.from_twisted(clock.callLater(*args)),
     )
-    return clock
-
-
-@coroutine_test
-async def test_download_delay_drawn_once_per_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A waiting request is sent after the delay drawn when its wait started,
-    not after a delay drawn again later."""
-    clock = _downloader_clock(monkeypatch)
     drawn_for_first, drawn_for_second, drawn_again = 1.0, 1.25, 1.5
     delay_draws = iter([drawn_for_first, drawn_for_second, drawn_again])
     monkeypatch.setattr(Slot, "download_delay", lambda self: next(delay_draws))
