@@ -239,6 +239,60 @@ The ``settings`` object can be used like a :class:`dict` (e.g.
 which may be passed from the command line as strings, it is recommended to use
 one of the methods provided by the :class:`~scrapy.settings.Settings` API.
 
+.. _secret-settings:
+
+Secret settings
+===============
+
+Settings that hold credentials, such as :setting:`AWS_SECRET_ACCESS_KEY`, can
+reference a secret stored elsewhere instead:
+
+.. code-block:: python
+
+    AWS_ACCESS_KEY_ID = {"env": "AWS_ACCESS_KEY_ID"}
+    AWS_SECRET_ACCESS_KEY = {"keyring": "aws"}
+    FTP_PASSWORD = {
+        "keyring": {
+            "username": "ftp",
+            "service": "myproject",
+            "backend": "keyring.backends.SecretService.Keyring",
+        }
+    }
+
+``{"env": "VAR"}`` reads the ``VAR`` environment variable.
+
+``{"keyring": …}`` reads from a keyring_ (21.7.0 or later) entry, given either
+its username or an object with its ``username``, ``service`` (default:
+``"scrapy"``) and the import path of the keyring ``backend`` to use instead of
+the default one.
+
+.. _keyring: https://pypi.org/project/keyring/
+
+A missing environment variable or keyring entry raises :exc:`KeyError`.
+
+From the command line, write references as JSON:
+
+.. code-block:: shell
+
+    scrapy crawl myspider -s 'AWS_ACCESS_KEY_ID={"env": "AWS_ACCESS_KEY_ID"}'
+
+To set a secret that is itself a JSON object with an ``env``, ``keyring`` or
+``raw`` key, wrap it in a ``raw`` key: ``'{"raw": {"env": "production", …}}'``.
+
+To load environment variables from a :file:`.env` file, run Scrapy through
+`dotenv run`_ or through a secrets manager command like 1Password’s `op run`_,
+which also resolves secret references in the file:
+
+.. code-block:: shell
+
+    dotenv run -- scrapy crawl myspider
+    op run --env-file=.env -- scrapy crawl myspider
+
+.. _dotenv run: https://pypi.org/project/python-dotenv/
+.. _op run: https://developer.1password.com/docs/cli/reference/commands/run/
+
+Components read secret settings with
+:meth:`~scrapy.settings.BaseSettings.getsecret`.
 
 .. _component-priority-dictionaries:
 
@@ -264,7 +318,7 @@ A key that cannot be resolved into a component, such as the import path of a
 component that no longer exists, raises an exception, even if its priority is
 :data:`None`.
 
-.. versionchanged:: VERSION
+.. versionchanged:: 2.20.0
    Unresolvable keys used to be silently ignored in some cases.
 
 .. warning:: Component priority dictionaries are regular :class:`dict` objects.
@@ -317,7 +371,6 @@ These settings are:
 
 -   :setting:`ADDONS`
 -   :setting:`COMMANDS_MODULE`
--   :setting:`FORCE_CRAWLER_PROCESS`
 -   :setting:`SPIDER_LOADER_CLASS` and settings used by the corresponding
     spider loader class, e.g. :setting:`SPIDER_MODULES` and
     :setting:`SPIDER_LOADER_WARN_ONLY` for the default spider loader class.
@@ -327,10 +380,6 @@ These settings are:
 ``update_pre_crawler_settings()`` method of :ref:`add-ons <topics-addons>`
 enabled that way is not called.
 
-:setting:`TWISTED_REACTOR` also acts as a pre-crawler setting when running a
-:ref:`command that needs a CrawlerProcess <topics-commands-crawlerprocess>`,
-since its project-level value determines the crawler process class.
-
 .. _reactor-settings:
 
 Reactor settings
@@ -339,7 +388,7 @@ Reactor settings
 **Reactor settings** are settings tied to the :doc:`Twisted reactor
 <twisted:core/howto/reactor-basics>`.
 
-.. versionchanged:: VERSION
+.. versionchanged:: 2.20.0
    :setting:`TWISTED_DNS_RESOLVER`, the settings of the resolver and
    :setting:`REACTOR_THREADPOOL_MAXSIZE` are now read from the first spider,
    instead of being read from the project settings and ignored in
@@ -349,22 +398,23 @@ Because only 1 reactor can be used per process, these settings cannot use a
 different value per spider when :ref:`running multiple spiders in the same
 process <run-multiple-spiders>`.
 
-These settings are used upon installing the reactor:
-
--   :setting:`ASYNCIO_EVENT_LOOP` (not possible to set per-spider when using
-    :class:`~scrapy.crawler.AsyncCrawlerProcess`, see below)
-
--   :setting:`TWISTED_REACTOR` (ignored when using
-    :class:`~scrapy.crawler.AsyncCrawlerProcess`, see below)
-
-They can be :ref:`set from a spider <spider-settings>`, but only the values
-from the first spider that runs are used, since that is when the reactor is
-installed. If a later spider asks for a different reactor or a different event
-loop, an exception is raised. With
-:class:`~scrapy.crawler.CrawlerRunner` and
+The :setting:`ASYNCIO_EVENT_LOOP` setting is used upon installing the reactor.
+It can be :ref:`set from a spider <spider-settings>`, but only the value
+from the first spider that runs is used, since that is when the reactor is
+installed. If a later spider asks for a different event loop, an exception is
+raised. With :class:`~scrapy.crawler.CrawlerRunner` and
 :class:`~scrapy.crawler.AsyncCrawlerRunner` the reactor must be installed
-beforehand, so these settings are only used to check that the installed reactor
-and event loop match them.
+beforehand, so this setting is only used to check that the installed event loop
+matches it.
+
+There is an additional restriction when using
+:class:`~scrapy.crawler.AsyncCrawlerProcess`: when this class is instantiated,
+it installs :class:`~twisted.internet.asyncioreactor.AsyncioSelectorReactor`,
+using the value of :setting:`ASYNCIO_EVENT_LOOP` that was passed to
+:meth:`AsyncCrawlerProcess.__init__()
+<scrapy.crawler.AsyncCrawlerProcess.__init__>`. If a different value for
+:setting:`ASYNCIO_EVENT_LOOP` is provided later, e.g. in :ref:`per-spider
+settings <spider-settings>`, an exception will be raised.
 
 These settings are applied when starting the reactor:
 
@@ -379,18 +429,6 @@ values from the first spider that runs are used; if a later spider defines a
 different value, a warning is issued. They are ignored altogether when using
 :class:`~scrapy.crawler.CrawlerRunner` or
 :class:`~scrapy.crawler.AsyncCrawlerRunner`, which do not start the reactor.
-
-There is an additional restriction for :setting:`TWISTED_REACTOR` and
-:setting:`ASYNCIO_EVENT_LOOP` when using
-:class:`~scrapy.crawler.AsyncCrawlerProcess`: when this class is instantiated,
-it installs :class:`~twisted.internet.asyncioreactor.AsyncioSelectorReactor`,
-ignoring the value of :setting:`TWISTED_REACTOR` and using the value of
-:setting:`ASYNCIO_EVENT_LOOP` that was passed to
-:meth:`AsyncCrawlerProcess.__init__()
-<scrapy.crawler.AsyncCrawlerProcess.__init__>`. If a different value for
-:setting:`TWISTED_REACTOR` or :setting:`ASYNCIO_EVENT_LOOP` is provided later,
-e.g. in :ref:`per-spider settings <spider-settings>`, an exception will be
-raised.
 
 All of these settings, except for :setting:`ASYNCIO_EVENT_LOOP`, are only used
 when the Twisted reactor is used, i.e. when :setting:`TWISTED_REACTOR_ENABLED`
@@ -461,12 +499,9 @@ Default: ``None``
 
 Import path of a given ``asyncio`` event loop class.
 
-If the asyncio reactor is enabled (see :setting:`TWISTED_REACTOR`) or when
-:ref:`running Scrapy without a reactor <asyncio-without-reactor>` this setting
-can be used to specify the
-asyncio event loop to be used with it. Set the setting to the import path of the
-desired asyncio event loop class. If the setting is set to ``None`` the default asyncio
-event loop will be used.
+This setting can be used to specify the asyncio event loop class to be used.
+Set the setting to the import path of the desired asyncio event loop class. If
+the setting is set to ``None`` the default asyncio event loop will be used.
 
 If you are installing the asyncio reactor manually using the :func:`~scrapy.utils.reactor.install_reactor`
 function, you can use the ``event_loop_path`` parameter to indicate the import path of the event loop
@@ -474,11 +509,11 @@ class to be used.
 
 Note that the event loop class must inherit from :class:`asyncio.AbstractEventLoop`.
 
-.. caution:: Please be aware that, when using a non-default event loop
-    (either defined via :setting:`ASYNCIO_EVENT_LOOP` or installed with
-    :func:`~scrapy.utils.reactor.install_reactor`), Scrapy will call
-    :func:`asyncio.set_event_loop`, which will set the specified event loop
-    as the current loop for the current OS thread.
+.. caution:: Please be aware that, when using a Twisted reactor with a
+    non-default event loop (either defined via :setting:`ASYNCIO_EVENT_LOOP` or
+    installed with :func:`~scrapy.utils.reactor.install_reactor`), Scrapy will
+    call :func:`asyncio.set_event_loop`, which will set the specified event
+    loop as the current loop for the current OS thread.
 
 .. note:: This is a :ref:`reactor setting <reactor-settings>`.
 
@@ -491,6 +526,8 @@ Default: ``None``
 
 The AWS access key used by code that requires access to `Amazon Web services`_,
 such as the :ref:`S3 feed storage backend <topics-feed-storage-s3>`.
+
+This is a :ref:`secret setting <secret-settings>`.
 
 .. setting:: AWS_ENDPOINT_URL
 
@@ -540,6 +577,8 @@ Default: ``None``
 The AWS secret key used by code that requires access to `Amazon Web services`_,
 such as the :ref:`S3 feed storage backend <topics-feed-storage-s3>`.
 
+This is a :ref:`secret setting <secret-settings>`.
+
 .. setting:: AWS_SESSION_TOKEN
 
 AWS_SESSION_TOKEN
@@ -550,6 +589,8 @@ Default: ``None``
 The AWS security token used by code that requires access to `Amazon Web services`_,
 such as the :ref:`S3 feed storage backend <topics-feed-storage-s3>`, when using
 `temporary security credentials`_.
+
+This is a :ref:`secret setting <secret-settings>`.
 
 .. _temporary security credentials: https://docs.aws.amazon.com/IAM/latest/UserGuide/security-creds.html
 
@@ -593,7 +634,7 @@ CONCURRENT_CONNECTIONS_PER_HANDLER
 
 Default: ``None``
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 The maximum number of connections that a single :ref:`download handler
 <topics-download-handlers>` may keep open, whether they are being used for a
@@ -670,7 +711,7 @@ It is possible to change this setting per domain by using
 CONNECTION_KEEPALIVE_TIMEOUT
 ----------------------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 Default: ``240.0``
 
@@ -1017,7 +1058,7 @@ should never modify this setting in your project, modify
 DOWNLOADER_MIDDLEWARE_RESPONSE_EXCEPTIONS
 -----------------------------------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 Default: ``False``
 
@@ -1214,7 +1255,7 @@ handler (without replacement), place this in your ``settings.py``:
 DOWNLOAD_HANDLERS_BY_NAME
 -------------------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 Default: ``{}``
 
@@ -1256,7 +1297,7 @@ Redirects and retries are assigned to a slot based on their own URL domain,
 unless the slot of their original request was set through the ``download_slot``
 key, in which case they keep that slot.
 
-.. versionchanged:: VERSION
+.. versionchanged:: 2.20.0
    In earlier versions, redirects and retries always kept the slot of their
    original request, even when they pointed to a different domain.
 
@@ -1270,9 +1311,12 @@ Default: ``180``
 
 The amount of time (in secs) that the downloader will wait before timing out.
 
+A value of ``0`` or ``None`` doesn't mean a timeout of 0 or infinity: a
+non-zero handler-specific value will be used instead.
+
 .. note::
 
-    This timeout can be per-request using the :reqmeta:`download_timeout`
+    This timeout can be set per-request using the :reqmeta:`download_timeout`
     :attr:`.Request.meta` key.
 
 .. note::
@@ -1280,6 +1324,70 @@ The amount of time (in secs) that the downloader will wait before timing out.
     Handling of this setting needs to be implemented inside the :ref:`download
     handler <topics-download-handlers>`, so it's not guaranteed to be supported
     by all 3rd-party handlers.
+
+.. setting:: DOWNLOAD_HEADERS_MAXSIZE
+
+DOWNLOAD_HEADERS_MAXSIZE
+------------------------
+
+.. versionadded:: VERSION
+
+Default: ``393216`` (384 KiB)
+
+The maximum response header size (in bytes) allowed. Responses with bigger
+headers are aborted and raise
+:exc:`~scrapy.exceptions.ResponseHeadersTooLargeError`.
+
+This limit applies to the response head as a whole, i.e. to the status line
+plus every header line, rather than to individual headers. That mirrors what
+web browsers do; the default value matches the limit of Firefox_, the most
+lenient of them.
+
+Use ``0`` to disable this limit.
+
+.. _Firefox: https://searchfox.org/mozilla-central/search?q=network.http.max_response_header_size
+
+.. note::
+
+    Over HTTP/2 this limit is applied as
+    ``SETTINGS_MAX_HEADER_LIST_SIZE``, which `RFC 9113 §6.5.2`_ defines in
+    terms of the uncompressed size of every header field plus an overhead of 32
+    bytes each, rather than in terms of the bytes read from the connection.
+    Web browsers use the same value for both protocols regardless of that
+    difference, and so does Scrapy.
+
+.. _RFC 9113 §6.5.2: https://datatracker.ietf.org/doc/html/rfc9113#section-6.5.2
+
+.. note::
+
+    Handling of this setting needs to be implemented inside the :ref:`download
+    handler <topics-download-handlers>`, so it's not guaranteed to be supported
+    by all handlers. See :ref:`download-handlers-ref`.
+
+.. setting:: DOWNLOAD_HEADERS_WARNSIZE
+
+DOWNLOAD_HEADERS_WARNSIZE
+-------------------------
+
+.. versionadded:: VERSION
+
+Default: ``262144`` (256 KiB)
+
+If the size of the headers of a response exceeds this value, a warning will be
+logged about it. The default value matches the limit of Chromium_, the least
+lenient of the web browsers used as a reference for
+:setting:`DOWNLOAD_HEADERS_MAXSIZE`, so that responses that some web browsers
+would reject are reported even though Scrapy accepts them.
+
+Use ``0`` to disable this limit.
+
+.. _Chromium: https://source.chromium.org/chromium/chromium/src/+/main:net/http/http_stream_parser.h
+
+.. note::
+
+    Handling of this setting needs to be implemented inside the :ref:`download
+    handler <topics-download-handlers>`, so it's not guaranteed to be supported
+    by all handlers. See :ref:`download-handlers-ref`.
 
 .. setting:: DOWNLOAD_MAXSIZE
 .. reqmeta:: download_maxsize
@@ -1452,11 +1560,11 @@ interface:
             return False
 
         def open(self):
-            """Called before the spider opens. It may return a deferred."""
+            """Called before the spider opens. It may be a coroutine function."""
             pass
 
         def close(self, reason):
-            """Called before the spider closes. It may return a deferred."""
+            """Called before the spider closes. It may be a coroutine function."""
             pass
 
         def log(self, request, spider):
@@ -1577,33 +1685,6 @@ Default: ``""``
 The Access Control List (ACL) used when storing items to :ref:`Google Cloud Storage <topics-feed-storage-gcs>`.
 For more information on how to set this value, please refer to the column *JSON API* in `Google Cloud documentation <https://docs.cloud.google.com/storage/docs/access-control/lists>`_.
 
-.. setting:: FORCE_CRAWLER_PROCESS
-
-FORCE_CRAWLER_PROCESS
----------------------
-
-Default: ``False``
-
-If ``False``, :ref:`Scrapy commands that need a CrawlerProcess
-<topics-commands-crawlerprocess>`, when :setting:`TWISTED_REACTOR_ENABLED`
-is set to ``True``, will decide between using
-:class:`scrapy.crawler.AsyncCrawlerProcess` and
-:class:`scrapy.crawler.CrawlerProcess` based on the value of the
-:setting:`TWISTED_REACTOR` setting, but ignoring its value in :ref:`per-spider
-settings <spider-settings>`.
-
-If ``True``, these commands will always use
-:class:`~scrapy.crawler.CrawlerProcess` when :setting:`TWISTED_REACTOR_ENABLED`
-is set to ``True``.
-
-When :setting:`TWISTED_REACTOR_ENABLED` is set to ``False``,
-:class:`~scrapy.crawler.AsyncCrawlerProcess` will be used in all cases.
-
-Set this to ``True`` if you want to set :setting:`TWISTED_REACTOR` to a
-non-default value in :ref:`per-spider settings <spider-settings>`.
-
-.. note:: This is a :ref:`pre-crawler setting <pre-crawler-settings>`.
-
 .. reqmeta:: ftp_passive
 .. setting:: FTP_PASSIVE_MODE
 
@@ -1631,6 +1712,8 @@ Default: ``"guest"``
 
 The password to use for FTP connections when there is no ``"ftp_password"``
 in ``Request`` meta.
+
+This is a :ref:`secret setting <secret-settings>`.
 
 It can be overridden in a request in any of the following ways:
 
@@ -1684,6 +1767,55 @@ GCS_PROJECT_ID
 Default: ``None``
 
 The Project ID that will be used when storing data on `Google Cloud Storage`_.
+
+.. setting:: HANDLE_HTTP_CODES
+
+HANDLE_HTTP_CODES
+-----------------
+
+.. versionadded:: VERSION
+
+Default: ``False``
+
+Response status codes outside the 2xx range that your spider handles itself,
+instead of letting Scrapy handle them.
+
+Supported values are:
+
+-   ``False``, to let Scrapy handle all of them.
+
+-   ``True``, to handle all of them yourself.
+
+-   An integer, or a container of integers, to handle only those status codes
+    yourself, e.g. ``404``, ``[404, 410]`` or ``range(400, 500)``.
+
+Handling a status code yourself has 2 effects:
+
+-   :class:`~scrapy.spidermiddlewares.httperror.HttpErrorMiddleware` sends
+    responses with that status code to your callback, instead of to your
+    errback as an
+    :exc:`~scrapy.spidermiddlewares.httperror.HttpError` exception.
+
+-   :class:`~scrapy.downloadermiddlewares.redirect.RedirectMiddleware` does not
+    follow responses with that status code, so that your callback gets the
+    redirect response itself. Note that
+    :class:`~scrapy.downloadermiddlewares.redirect.MetaRefreshMiddleware` is
+    not affected, because ``meta`` refresh redirects come in successful
+    responses; use :reqmeta:`dont_redirect` to stop those.
+
+Retries are a separate matter: handling a status code yourself does not
+prevent :class:`~scrapy.downloadermiddlewares.retry.RetryMiddleware` from
+retrying it. A retried request either succeeds, in which case you get the new
+response, or runs out of retries, in which case you get the response with the
+status code that you handle. To also stop retries, remove the status code from
+:setting:`RETRY_HTTP_CODES`, or set the :reqmeta:`dont_retry` request meta key.
+
+.. reqmeta:: handle_http_codes
+
+Use the ``handle_http_codes`` key of :attr:`Request.meta <scrapy.Request.meta>`
+to set this on a per-request basis. It supports the same values as the setting,
+and it takes precedence over the setting, e.g. ``False`` makes Scrapy handle
+every status code outside the 2xx range even when the setting is ``True``.
 
 .. setting:: HTTP2_MAX_FRAME_SIZE
 
@@ -1768,7 +1900,7 @@ A string indicating the directory for storing the state of a crawl when
 JOBDIR_SYNC_EVERY
 -----------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 Default: ``0``
 
@@ -1893,7 +2025,7 @@ LOG_LEVELS
 
 Default: ``{}``
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 Minimum level to log for specific loggers.
 
@@ -1904,6 +2036,7 @@ It takes precedence over the levels that Scrapy sets by default::
         "hpack": "ERROR",
         "httpcore": "ERROR",
         "httpx": "WARNING",
+        "parso": "ERROR",
         "scrapy": "DEBUG",
         "twisted": "ERROR",
     }
@@ -2142,40 +2275,60 @@ affected by this setting.
 RESPONSE_MAX_ACTIVE_SIZE
 ------------------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 Default: ``5_000_000``
 
-Soft limit (in bytes) on the total size of responses being kept in memory.
+Soft limit (in bytes) on the total size of responses being kept in memory. A
+higher value improves crawl speed at the cost of memory usage. ``0`` disables
+the limit.
 
-This counts both the size of response bodies that have passed through
+It counts the body size of responses that have been downloaded or returned by
 :ref:`downloader middlewares <topics-downloader-middleware>` and remain in
 memory, and the :setting:`rough size <RESPONSE_ROUGH_SIZE>` of requests
-currently being downloaded.
+currently being downloaded. Requests that use :reqmeta:`body_file` do not
+count, and neither do their responses. While that total is above this value,
+Scrapy stops taking requests from the scheduler. While the part of it that
+comes from requests sent with
+:meth:`~scrapy.core.engine.ExecutionEngine.download_async`, which include
+:ref:`awaited requests <inline-requests>` and those of :ref:`media pipelines
+<topics-media-pipeline>`, is above this value, new requests of that kind wait
+before being downloaded.
 
-While the total is above this value, Scrapy pauses sending new requests to the
-downloader. A higher value improves crawl speed at the cost of memory usage.
-``0`` disables the limit.
+Requests already being downloaded when the limit is reached still finish: up to
+:setting:`CONCURRENT_REQUESTS` from the scheduler, and up to this value divided
+by :setting:`RESPONSE_ROUGH_SIZE` sent with
+:meth:`~scrapy.core.engine.ExecutionEngine.download_async`. So, in practice,
+responses can take up to about twice this value, plus the size of the responses
+to those requests.
+
+If requests have been waiting for 5 seconds with none being downloaded and no
+response released, e.g. because your code keeps responses, Scrapy runs Python's
+garbage collector, and if that releases no response, lets one request through.
+Each time that happens, memory use can grow by one more response, and the
+:stat:`response_max_active_size/bypass_count` stat increases. Scrapy logs a
+warning the first time it does.
 
 Scrapy logs an info-level message the first time the limit is reached. To see
-how long request processing was paused because of it over a whole crawl, check
-the :stat:`request_backout_seconds/response_max_active_size` stat.
+how long Scrapy stopped taking requests from the scheduler because of it over a
+whole crawl, check the :stat:`request_backout_seconds/response_max_active_size`
+stat.
 
 .. caution::
 
     Responses that your code keeps a strong reference to, e.g. in the
     :attr:`.Request.meta` of a scheduled request or in a component attribute,
     count toward this limit until that reference is gone, so accumulating them
-    can pause a crawl indefinitely. So do responses in a reference cycle,
-    until Python's garbage collector frees them. To find out whether your
-    crawl keeps responses alive, see :ref:`topics-leaks`.
+    slows down a crawl. So do responses in a reference cycle, until Python's
+    garbage collector frees them. To find out whether your crawl keeps
+    responses alive, see :ref:`topics-leaks`.
 
 .. setting:: RESPONSE_ROUGH_SIZE
 
 RESPONSE_ROUGH_SIZE
 -------------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 Default: ``None``
 
@@ -2495,6 +2648,8 @@ For more info see: :ref:`topics-stats`.
 STICKY_META_KEYS
 ----------------
 
+.. versionadded:: 2.20.0
+
 Default: ``[]`` (empty list)
 
 The :attr:`Request.meta <scrapy.http.Request.meta>` keys to copy automatically
@@ -2608,8 +2763,7 @@ Default: ``True``
 Whether to install and use the Twisted reactor.
 
 If this is set to ``True``, Scrapy will use the Twisted reactor and will
-install one according to the :setting:`TWISTED_REACTOR` setting value when
-appropriate (e.g. when running via :ref:`the command-line tool
+install one when appropriate (e.g. when running via :ref:`the command-line tool
 <topics-commands>`). This is the traditional mode of using Scrapy.
 
 If this is set to ``False``, Scrapy will use the asyncio event loop directly
@@ -2627,120 +2781,12 @@ See :ref:`asyncio-without-reactor` for more information about this mode.
 
 .. versionadded:: 2.15.0
 
-.. setting:: TWISTED_REACTOR
-
-TWISTED_REACTOR
----------------
-
-Default: ``"twisted.internet.asyncioreactor.AsyncioSelectorReactor"``
-
-Import path of a given :mod:`~twisted.internet.reactor`.
-
-.. note::
-    This setting has no effect when :setting:`TWISTED_REACTOR_ENABLED` is ``False``.
-
-Scrapy will install this reactor if no other reactor is installed yet, such as
-when the ``scrapy`` CLI program is invoked or when using the
-:class:`~scrapy.crawler.AsyncCrawlerProcess` class or the
-:class:`~scrapy.crawler.CrawlerProcess` class.
-
-If you are using the :class:`~scrapy.crawler.AsyncCrawlerRunner` class or the
-:class:`~scrapy.crawler.CrawlerRunner` class, you also
-need to install the correct reactor manually. You can do that using
-:func:`~scrapy.utils.reactor.install_reactor`:
-
-.. autofunction:: scrapy.utils.reactor.install_reactor
-
-If a reactor is already installed,
-:func:`~scrapy.utils.reactor.install_reactor` has no effect.
-
-:class:`~scrapy.crawler.AsyncCrawlerRunner` and other similar classes raise an
-exception if the installed reactor does not match the
-:setting:`TWISTED_REACTOR` setting; therefore, having top-level
-:mod:`~twisted.internet.reactor` imports in project files and imported
-third-party libraries will make Scrapy raise an exception when it checks which
-reactor is installed.
-
-In order to use the reactor installed by Scrapy:
-
-.. skip: next
-.. code-block:: python
-
-    import scrapy
-    from twisted.internet import reactor
-
-
-    class QuotesSpider(scrapy.Spider):
-        name = "quotes"
-
-        def __init__(self, *args, **kwargs):
-            self.timeout = int(kwargs.pop("timeout", "60"))
-            super().__init__(*args, **kwargs)
-
-        async def start(self):
-            reactor.callLater(self.timeout, self.stop)
-
-            urls = ["https://quotes.toscrape.com/page/1"]
-            for url in urls:
-                yield scrapy.Request(url=url, callback=self.parse)
-
-        def parse(self, response):
-            for quote in response.css("div.quote"):
-                yield {"text": quote.css("span.text::text").get()}
-
-        def stop(self):
-            self.crawler.engine.close_spider(self, "timeout")
-
-
-which raises an exception, becomes:
-
-.. code-block:: python
-
-    import scrapy
-
-
-    class QuotesSpider(scrapy.Spider):
-        name = "quotes"
-
-        def __init__(self, *args, **kwargs):
-            self.timeout = int(kwargs.pop("timeout", "60"))
-            super().__init__(*args, **kwargs)
-
-        async def start(self):
-            from twisted.internet import reactor
-
-            reactor.callLater(self.timeout, self.stop)
-
-            urls = ["https://quotes.toscrape.com/page/1"]
-            for url in urls:
-                yield scrapy.Request(url=url, callback=self.parse)
-
-        def parse(self, response):
-            for quote in response.css("div.quote"):
-                yield {"text": quote.css("span.text::text").get()}
-
-        def stop(self):
-            self.crawler.engine.close_spider(self, "timeout")
-
-
-If this setting is set ``None``, Scrapy will use the existing reactor if one is
-already installed, or install the default reactor defined by Twisted for the
-current platform.
-
-.. versionchanged:: 2.13
-   The default value was changed from ``None`` to
-   ``"twisted.internet.asyncioreactor.AsyncioSelectorReactor"``.
-
-For additional information, see :doc:`core/howto/choosing-reactor`.
-
-.. note:: This is a :ref:`reactor setting <reactor-settings>`.
-
 .. setting:: UPLOAD_TIMEOUT
 
 UPLOAD_TIMEOUT
 --------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 Default: ``None``
 

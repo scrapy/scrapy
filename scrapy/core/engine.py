@@ -20,9 +20,9 @@ from twisted.internet.defer import CancelledError, Deferred, inlineCallbacks
 from twisted.python.failure import Failure
 
 from scrapy import signals
+from scrapy.core._scraper import Scraper
 from scrapy.core.downloader import _start_delay_countdown
 from scrapy.core.scheduler import BaseScheduler
-from scrapy.core.scraper import Scraper
 from scrapy.exceptions import (
     CloseSpider,
     DontCloseSpider,
@@ -84,7 +84,7 @@ def _supports_skip_dupefilter_once(scheduler: BaseScheduler) -> bool:
 class EngineState(Enum):
     """The lifecycle state of :class:`ExecutionEngine`.
 
-    .. versionadded:: VERSION
+    .. versionadded:: 2.20.0
 
     The engine goes through these states in order, possibly skipping some.
     """
@@ -247,7 +247,7 @@ class ExecutionEngine:
                     stacklevel=2,
                 )
 
-            self.scraper: Scraper = Scraper(crawler)
+            self._scraper: Scraper = Scraper(crawler)
         except Exception:
             if hasattr(self, "downloader"):
                 self.downloader.close()
@@ -274,7 +274,7 @@ class ExecutionEngine:
     def state(self) -> EngineState:
         """The current lifecycle state of the engine.
 
-        .. versionadded:: VERSION
+        .. versionadded:: 2.20.0
         """
         return self._state
 
@@ -282,15 +282,54 @@ class ExecutionEngine:
     def response_active_size(self) -> int:
         """Size, in bytes, that counts toward :setting:`RESPONSE_MAX_ACTIVE_SIZE`.
 
-        .. versionadded:: VERSION
+        .. versionadded:: 2.20.0
         """
         return self.downloader.middleware._total_active_size
+
+    @property
+    def scraper(self) -> Scraper:
+        warnings.warn(
+            "ExecutionEngine.scraper is deprecated. To get a spider middleware"
+            " or item pipeline instance, use Crawler.get_spider_middleware() or"
+            " Crawler.get_item_pipeline(). To get internal counters (e.g. itemproc_size)"
+            " use appropriate engine properties (e.g. ExecutionEngine.items_in_progress).",
+            ScrapyDeprecationWarning,
+            stacklevel=2,
+        )
+        return self._scraper
+
+    @property
+    def requests_in_progress(self) -> frozenset[Request]:
+        """A snapshot of the requests that the engine has taken and not
+        finished with yet.
+
+        .. versionadded:: VERSION
+
+        A request from the scheduler is in progress until its callback or
+        errback, and the :ref:`item pipelines <topics-item-pipeline>` that
+        process its items, are done. A request passed to :meth:`download_async`
+        is in progress until it is downloaded.
+        """
+        if self._slot is None:
+            return frozenset()
+        return frozenset(self._slot.inprogress)
+
+    @property
+    def items_in_progress(self) -> int:
+        """Number of items that the :ref:`item pipelines
+        <topics-item-pipeline>` are processing.
+
+        .. versionadded:: VERSION
+        """
+        if self._scraper.slot is None:
+            return 0
+        return self._scraper.slot.itemproc_size
 
     @property
     def running(self) -> bool:
         """Whether the engine is in the :attr:`EngineState.RUNNING` state.
 
-        .. versionchanged:: VERSION
+        .. versionchanged:: 2.20.0
             Became a read-only property.
         """
         return self._state is EngineState.RUNNING
@@ -331,14 +370,15 @@ class ExecutionEngine:
 
         .. versionadded:: 2.14
 
+        .. versionchanged:: 2.20.0
+            In earlier versions, if the spider was not open, it sent the
+            :signal:`engine_started` signal instead of raising
+            :exc:`RuntimeError`.
+
         Completes when the engine is stopped.
 
         Raises :exc:`RuntimeError` if the spider is not open, or if the engine
         has already been started or stopped.
-
-        .. versionchanged:: VERSION
-            Now raises :exc:`RuntimeError` instead of returning if the spider
-            is not open.
         """
         if self._state is not EngineState.SPIDER_OPEN:
             raise RuntimeError(
@@ -384,7 +424,7 @@ class ExecutionEngine:
 
         .. versionadded:: 2.14
 
-        .. versionchanged:: VERSION
+        .. versionchanged:: 2.20.0
             This is now a shortcut for :meth:`close_spider_async`, see its docs
             for the behavior in different engine states, including when it
             completes.
@@ -462,7 +502,7 @@ class ExecutionEngine:
                     self.crawl(item_or_request)
                 else:
                     assert self._slot is not None
-                    self.scraper._start_itemproc_nowait(item_or_request)
+                    self._scraper._start_itemproc_nowait(item_or_request)
                     self._slot.nextcall.schedule()
 
     async def _start_request_processing(self) -> None:
@@ -513,7 +553,6 @@ class ExecutionEngine:
 
         See :ref:`start-requests-lazy` for an example.
         """
-        assert self.scraper.slot is not None  # typing
         return (
             not self.running
             or not self._slot
@@ -585,7 +624,7 @@ class ExecutionEngine:
             return
 
         try:
-            yield self.scraper.enqueue_scrape(result, request)
+            yield self._scraper.enqueue_scrape(result, request)
         except Exception:
             assert self.spider is not None
             logger.exception(
@@ -595,7 +634,7 @@ class ExecutionEngine:
     def spider_is_idle(self) -> bool:
         if self._slot is None:
             raise RuntimeError("Engine slot not assigned")
-        if not self.scraper.slot.is_idle():  # type: ignore[union-attr]
+        if not self._scraper.slot.is_idle():  # type: ignore[union-attr]
             return False
         if self._slot.inprogress:  # the downloader may not have these requests yet
             return False
@@ -687,7 +726,7 @@ class ExecutionEngine:
             self._slot.add_request(request)
             try:
                 response_or_request = await maybe_deferred_to_future(
-                    self._download(request)
+                    self._download(request, unscheduled=True)
                 )
             finally:
                 self._slot.remove_request(request)
@@ -697,10 +736,13 @@ class ExecutionEngine:
 
     @inlineCallbacks
     def _download(
-        self, request: Request
+        self, request: Request, *, unscheduled: bool = False
     ) -> Generator[Deferred[Any], Any, Response | Request]:
         assert self._slot is not None  # typing
         assert self.spider is not None
+
+        if unscheduled and hasattr(self.downloader, "_add_unscheduled_request"):
+            self.downloader._add_unscheduled_request(request)
 
         # Lets Request.__await__() find this crawler while the downloader
         # middlewares run.
@@ -749,15 +791,17 @@ class ExecutionEngine:
     async def open_spider_async(self, *, close_if_idle: bool = True) -> None:
         """Open the spider.
 
+        .. versionadded:: 2.14
+
+        .. versionchanged:: 2.20.0
+            In earlier versions, a :exc:`~scrapy.exceptions.CloseSpider`
+            exception raised while the spider was opening was re-raised.
+
         Raises :exc:`RuntimeError` if a spider has already been opened.
 
         If an exception is raised during opening, the spider is still
         considered open (the engine always transitions to the
         :attr:`EngineState.SPIDER_OPEN` state).
-
-        .. versionchanged:: VERSION
-            A :exc:`~scrapy.exceptions.CloseSpider` exception raised while the
-            spider is opening now closes the spider instead of being re-raised.
 
         If the engine is requested to close the spider during opening, that is
         done right after the spider is opened.
@@ -784,12 +828,13 @@ class ExecutionEngine:
             # started also get stopped, and the request is honored once the spider
             # is open.
             try:
-                self._start = await self.scraper.spidermw.process_start()
-                if hasattr(scheduler, "open") and (
-                    d := scheduler.open(self.crawler.spider)
-                ):
-                    await maybe_deferred_to_future(d)
-                await self.scraper.open_spider_async()
+                self._start = await self._scraper.spidermw.process_start()
+                if hasattr(scheduler, "open"):
+                    await ensure_awaitable(
+                        scheduler.open(self.crawler.spider),
+                        _warn=global_object_name(scheduler.open),
+                    )
+                await self._scraper.open_spider_async()
             except CloseSpider as exc:
                 await self.close_spider_async(reason=exc.reason, error=exc.error)
             stats = self.crawler.stats
@@ -932,7 +977,7 @@ class ExecutionEngine:
         ``mode="fast"`` was passed, it will also drop the requests left in the
         downloader.
 
-        .. versionchanged:: VERSION
+        .. versionchanged:: 2.20.0
             Previously, calling it while the spider was closing waited for the
             in-flight requests to finish, and calling it after the spider had
             been closed raised :exc:`RuntimeError`.
@@ -997,14 +1042,16 @@ class ExecutionEngine:
             logger.exception("Downloader close failure", extra={"spider": spider})
 
         try:
-            await self.scraper.close_spider_async()
+            await self._scraper.close_spider_async()
         except Exception:
             logger.exception("Scraper close failure", extra={"spider": spider})
 
         if hasattr(self._slot.scheduler, "close"):
             try:
-                if (d := self._slot.scheduler.close(reason)) is not None:
-                    await maybe_deferred_to_future(d)
+                await ensure_awaitable(
+                    self._slot.scheduler.close(reason),
+                    _warn=global_object_name(self._slot.scheduler.close),
+                )
             except Exception:
                 logger.exception("Scheduler close failure", extra={"spider": spider})
 

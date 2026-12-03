@@ -22,6 +22,7 @@ from scrapy.http.headers import Headers, _sort_header_items
 from scrapy.utils._download_handlers import (
     check_stop_download,
     get_header_order,
+    get_headers_warnsize_msg,
     get_maxsize_msg,
     get_warnsize,
     get_warnsize_msg,
@@ -185,6 +186,12 @@ class Stream:
             self.close(StreamCloseReason.CANCELLED)
 
     @property
+    def _cancel_keeps_body(self) -> bool:
+        """Whether cancelling the stream, e.g. on download timeout, returns
+        the response received so far as a partial response."""
+        return not self._fail_on_dataloss and self._response["status"] is not None
+
+    @property
     def _log_warnsize(self) -> bool:
         """Checks if we have received data which exceeds the download warnsize
         and whether we have not already logged about it.
@@ -259,8 +266,7 @@ class Stream:
                 (b"Content-Length", str(len(self._request.body)).encode())
             )
 
-        for name, values in self._request.headers.items():
-            regular_headers.extend((name, value) for value in values)
+        regular_headers.extend(self._request.headers.raw)
 
         order = get_header_order(
             self._request, self._protocol.metadata["default_header_order"]
@@ -380,6 +386,19 @@ class Stream:
             else:
                 self._response["headers"].appendlist(name, value)
 
+        # DOWNLOAD_HEADERS_MAXSIZE is enforced by the HPACK decoder, which has
+        # no equivalent hook for a warning, so the warning happens here instead,
+        # using the same accounting that RFC 9113 §6.5.2 defines.
+        headers_warnsize = self._protocol.headers_warnsize
+        if headers_warnsize:
+            headers_size = sum(len(name) + len(value) + 32 for name, value in headers)
+            if headers_size > headers_warnsize:
+                logger.warning(
+                    get_headers_warnsize_msg(
+                        headers_size, headers_warnsize, self._request.url
+                    )
+                )
+
         expected_size = int(self._response["headers"].get(b"Content-Length", -1))
 
         if stop_download := check_stop_download(
@@ -408,9 +427,11 @@ class Stream:
     def reset_stream(self, reason: StreamCloseReason = StreamCloseReason.RESET) -> None:
         """Close this stream by sending a RST_FRAME to the remote peer"""
         # The data received so far is the body of the response built for a
-        # stopped download, otherwise the buffer is cleared early to avoid
-        # keeping data in memory for a long time
-        if reason is not StreamCloseReason.STOP_DOWNLOAD:
+        # stopped download or a partial response, otherwise the buffer is
+        # cleared early to avoid keeping data in memory for a long time
+        if reason is not StreamCloseReason.STOP_DOWNLOAD and not (
+            reason is StreamCloseReason.CANCELLED and self._cancel_keeps_body
+        ):
             self._response["body"].truncate(0)
 
         self.metadata["stream_closed_local"] = True
@@ -465,6 +486,9 @@ class Stream:
 
         elif reason in {StreamCloseReason.ENDED, StreamCloseReason.STOP_DOWNLOAD}:
             self._fire_response_deferred()
+
+        elif reason is StreamCloseReason.CANCELLED and self._cancel_keeps_body:
+            self._fire_response_deferred(flags=["dataloss"])
 
         # Stream was abruptly ended here
         elif reason is StreamCloseReason.CANCELLED:

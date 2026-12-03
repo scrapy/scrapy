@@ -28,6 +28,7 @@ from scrapy.exceptions import (
     DownloadFailedError,
     DownloadTimeoutError,
     ResponseDataLossError,
+    ResponseHeadersTooLargeError,
     ScrapyDeprecationWarning,
     StopDownload,
     UnsupportedURLSchemeError,
@@ -40,10 +41,7 @@ from scrapy.http import (
     Response,
     TextResponse,
 )
-from scrapy.utils._deps_compat import (
-    TWISTED_TLS_LIMITS_OFFBY1,
-    W3LIB_STRIPS_IPV6_BRACKETS,
-)
+from scrapy.utils._deps_compat import TWISTED_TLS_LIMITS_OFFBY1
 from scrapy.utils.defer import deferred_from_coro, maybe_deferred_to_future
 from scrapy.utils.misc import build_from_crawler
 from scrapy.utils.reactor import is_reactor_installed
@@ -74,6 +72,10 @@ if TYPE_CHECKING:
     from scrapy.core.downloader.handlers import DownloadHandlerProtocol
     from tests.mockserver.http import MockServer
 
+
+# Value that the tests set DOWNLOAD_HEADERS_MAXSIZE to for handlers that honor
+# it, so that they do not depend on its default value and stay reasonably fast.
+CONFIGURED_HEADERS_MAXSIZE = 64 * 1024
 
 BadHeaderHandling = Literal["skip-bad", "skip-rest", "fail"]
 NonUtf8RequestHeaderHandling = Literal["send", "replace"]
@@ -120,6 +122,15 @@ class TestHttpBase(ABC):
     # default headers added by the underlying library that cannot be suppressed
     always_present_req_headers: ClassVar[frozenset[str]] = frozenset()
     default_handler_settings: ClassVar[dict[str, Any]] = {}
+    # Limit that the underlying HTTP client applies to the size of a single
+    # response header line, on top of headers_maxsize. 0 means that only
+    # headers_maxsize applies, which is what web browsers do.
+    header_line_maxsize: int = 0
+    # Limit that applies to the size of the response head as a whole: None if
+    # the handler honors DOWNLOAD_HEADERS_MAXSIZE and DOWNLOAD_HEADERS_WARNSIZE,
+    # 0 if its HTTP client applies no limit at all, or else the hard-coded limit
+    # of that client.
+    headers_maxsize: int | None = None
 
     @property
     @abstractmethod
@@ -248,9 +259,6 @@ class TestHttpBase(ABC):
 
     @pytest.mark.skipif(
         not ipv6_loopback_available(), reason="IPv6 loopback is not available"
-    )
-    @pytest.mark.skipif(
-        W3LIB_STRIPS_IPV6_BRACKETS, reason="https://github.com/scrapy/w3lib/pull/253"
     )
     @coroutine_test
     async def test_download_ipv6_literal(self, mockserver_ipv6: MockServer) -> None:
@@ -689,6 +697,38 @@ class TestHttpBase(ABC):
         assert response.body == b"some bytes"
         assert response.flags == ["dataloss"]
 
+    @coroutine_test
+    async def test_timeout_download_from_spider_slow_body(
+        self, mockserver: MockServer
+    ) -> None:
+        # the server sends body bytes well within the timeout of each other,
+        # but the whole body takes longer than the timeout
+        meta = {"download_timeout": 0.5}
+        request = Request(
+            mockserver.url("/trickle?n=20&interval=0.1", is_secure=self.is_secure),
+            meta=meta,
+        )
+        async with self.get_dh() as download_handler:
+            with pytest.raises(DownloadTimeoutError):
+                await download_handler.download_request(request)
+
+    @coroutine_test
+    async def test_timeout_download_from_spider_slow_body_partial_response(
+        self, mockserver: MockServer
+    ) -> None:
+        if not self.handler_supports_partial_response_on_timeout:
+            pytest.skip("This handler doesn't support partial responses on timeout")
+        meta = {"download_timeout": 0.5, "download_fail_on_dataloss": False}
+        request = Request(
+            mockserver.url("/trickle?n=20&interval=0.1", is_secure=self.is_secure),
+            meta=meta,
+        )
+        async with self.get_dh() as download_handler:
+            response = await download_handler.download_request(request)
+        assert response.status == 200
+        assert 0 < len(response.body) < 20
+        assert response.flags == ["dataloss"]
+
     @pytest.mark.parametrize("send_header", [True, False])
     @coroutine_test
     async def test_host_header(self, send_header: bool, mockserver: MockServer) -> None:
@@ -704,6 +744,19 @@ class TestHttpBase(ABC):
             assert request.headers.get("Host") == host_port.encode()
         else:
             assert not request.headers
+
+    @coroutine_test
+    async def test_host_header_none(self, mockserver: MockServer) -> None:
+        """Suppressing the Host header keeps the one that the handler
+        generates."""
+        host_port = f"{mockserver.host}:{mockserver.port(is_secure=self.is_secure)}"
+        request = Request(
+            mockserver.url("/host", is_secure=self.is_secure),
+            headers={"Host": None},
+        )
+        async with self.get_dh() as download_handler:
+            response = await download_handler.download_request(request)
+        assert response.body == host_port.encode()
 
     @pytest.fixture
     def resolve_to_loopback(self, monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
@@ -874,6 +927,120 @@ class TestHttpBase(ABC):
         async with self.get_dh() as download_handler:
             response = await download_handler.download_request(request)
         assert response.headers.getlist(b"Set-Cookie") == [b"a=b", b"c=d"]
+
+    @property
+    def _effective_headers_maxsize(self) -> int:
+        """Limit that the tests should expect the handler to apply, 0 for
+        none."""
+        if self.headers_maxsize is None:
+            return CONFIGURED_HEADERS_MAXSIZE
+        return self.headers_maxsize
+
+    @property
+    def _headers_maxsize_settings(self) -> dict[str, Any]:
+        if self.headers_maxsize is None:
+            return {"DOWNLOAD_HEADERS_MAXSIZE": CONFIGURED_HEADERS_MAXSIZE}
+        return {}
+
+    @coroutine_test
+    async def test_get_long_header(self, mockserver: MockServer) -> None:
+        """A single header larger than the 16 KiB line length limit that
+        Twisted applies by default is still read. See
+        https://github.com/scrapy/scrapy/issues/355."""
+        size = 32 * 1024
+        if self.header_line_maxsize:
+            size = min(size, self.header_line_maxsize)
+        request = Request(
+            mockserver.url(f"/large-headers?size={size}", is_secure=self.is_secure)
+        )
+        async with self.get_dh() as download_handler:
+            response = await download_handler.download_request(request)
+        assert response.headers[b"X-Large-0"] == b"a" * size
+
+    @coroutine_test
+    async def test_get_headers_over_maxsize_single_header(
+        self, mockserver: MockServer
+    ) -> None:
+        if not self._effective_headers_maxsize:
+            pytest.skip(f"{type(self).__name__} does not limit response head size")
+        # Twice the limit, because some HTTP clients only enforce it once the
+        # unparsed head exceeds it by a whole read buffer.
+        size = self._effective_headers_maxsize * 2
+        request = Request(
+            mockserver.url(f"/large-headers?size={size}", is_secure=self.is_secure)
+        )
+        async with self.get_dh(self._headers_maxsize_settings) as download_handler:
+            with pytest.raises(ResponseHeadersTooLargeError):
+                await download_handler.download_request(request)
+
+    @coroutine_test
+    async def test_get_headers_over_maxsize_many_headers(
+        self, mockserver: MockServer
+    ) -> None:
+        if not self._effective_headers_maxsize:
+            pytest.skip(f"{type(self).__name__} does not limit response head size")
+        size = 8 * 1024
+        count = self._effective_headers_maxsize * 2 // size
+        request = Request(
+            mockserver.url(
+                f"/large-headers?size={size}&count={count}", is_secure=self.is_secure
+            )
+        )
+        async with self.get_dh(self._headers_maxsize_settings) as download_handler:
+            with pytest.raises(ResponseHeadersTooLargeError):
+                await download_handler.download_request(request)
+
+    @coroutine_test
+    async def test_get_headers_maxsize_disabled(self, mockserver: MockServer) -> None:
+        if self.headers_maxsize is not None:
+            pytest.skip(
+                f"{type(self).__name__} does not support DOWNLOAD_HEADERS_MAXSIZE"
+            )
+        size = self._effective_headers_maxsize * 2
+        request = Request(
+            mockserver.url(f"/large-headers?size={size}", is_secure=self.is_secure)
+        )
+        async with self.get_dh({"DOWNLOAD_HEADERS_MAXSIZE": 0}) as download_handler:
+            response = await download_handler.download_request(request)
+        assert response.headers[b"X-Large-0"] == b"a" * size
+
+    @coroutine_test
+    async def test_get_headers_over_warnsize(
+        self, mockserver: MockServer, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        if self.headers_maxsize is not None:
+            pytest.skip(
+                f"{type(self).__name__} does not support DOWNLOAD_HEADERS_WARNSIZE"
+            )
+        size = 32 * 1024
+        request = Request(
+            mockserver.url(f"/large-headers?size={size}", is_secure=self.is_secure)
+        )
+        settings = {"DOWNLOAD_HEADERS_WARNSIZE": size // 2}
+        with caplog.at_level(logging.WARNING):
+            async with self.get_dh(settings) as download_handler:
+                response = await download_handler.download_request(request)
+        assert response.headers[b"X-Large-0"] == b"a" * size
+        assert "download headers warn size" in caplog.text
+
+    @coroutine_test
+    async def test_get_headers_warnsize_disabled(
+        self, mockserver: MockServer, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        if self.headers_maxsize is not None:
+            pytest.skip(
+                f"{type(self).__name__} does not support DOWNLOAD_HEADERS_WARNSIZE"
+            )
+        size = 32 * 1024
+        request = Request(
+            mockserver.url(f"/large-headers?size={size}", is_secure=self.is_secure)
+        )
+        settings = {"DOWNLOAD_HEADERS_WARNSIZE": 0}
+        with caplog.at_level(logging.WARNING):
+            async with self.get_dh(settings) as download_handler:
+                response = await download_handler.download_request(request)
+        assert response.headers[b"X-Large-0"] == b"a" * size
+        assert "download headers warn size" not in caplog.text
 
     @coroutine_test
     async def test_download_is_not_automatically_gzip_decoded(
@@ -1913,7 +2080,6 @@ class TestHttpProxyBase(ABC):
     is_secure = False
     # whether the handler supports HTTPS proxies with HTTPS destinations
     handler_supports_tls_in_tls: bool = True
-    expected_http_proxy_request_body = b"http://example.com"
 
     @property
     @abstractmethod
@@ -1946,7 +2112,7 @@ class TestHttpProxyBase(ABC):
             response = await download_handler.download_request(request)
         assert response.status == 200
         assert response.url == request.url
-        assert response.body == self.expected_http_proxy_request_body
+        assert response.body == b"http://example.com/"
 
     @coroutine_test
     async def test_download_without_proxy(
@@ -2007,7 +2173,7 @@ class TestHttpProxyBase(ABC):
             response = await download_handler.download_request(request)
         assert response.status == 200
         assert response.url == request.url
-        assert response.body == self.expected_http_proxy_request_body
+        assert response.body == b"http://example.com/"
 
 
 PROXY_KINDS = ["http", "https", "socks5"]
@@ -2179,9 +2345,6 @@ class TestMitmProxyBase(ABC):
 
     @pytest.mark.skipif(
         not ipv6_loopback_available(), reason="IPv6 loopback is not available"
-    )
-    @pytest.mark.skipif(
-        W3LIB_STRIPS_IPV6_BRACKETS, reason="https://github.com/scrapy/w3lib/pull/253"
     )
     @pytest.mark.parametrize("proxy_server", PROXY_KINDS, indirect=True)
     @pytest.mark.parametrize(

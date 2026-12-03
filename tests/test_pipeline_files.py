@@ -20,6 +20,7 @@ from tempfile import mkdtemp
 from typing import Any
 from unittest import mock
 from unittest.mock import MagicMock
+from urllib.parse import urlparse
 
 import attr
 import pytest
@@ -1333,7 +1334,7 @@ class TestS3FilesStore:
         bucket = "mybucket"
         key = "export.csv"
         # S3FilesStore needs to be fixed to emit tz-aware datetimes
-        last_modified = datetime(2019, 12, 1)  # noqa: DTZ001
+        last_modified = datetime(2019, 12, 1)
 
         store = S3FilesStore(f"s3://{bucket}/{key}")
         monkeypatch.setattr(store, "_use_async", lambda: False)
@@ -1396,6 +1397,23 @@ class TestS3FilesStore:
         config: Any = store.s3_client.meta.config
         assert config.max_pool_connections == expected
 
+    @pytest.mark.parametrize(
+        ("settings", "expected"),
+        [
+            ({}, "https"),
+            ({"AWS_USE_SSL": None}, "https"),
+            ({"AWS_USE_SSL": True}, "https"),
+            ({"AWS_USE_SSL": False}, "http"),
+        ],
+    )
+    def test_use_ssl(self, settings: dict[str, Any], expected: str) -> None:
+        crawler = get_crawler(
+            settings_dict={"FILES_STORE": "s3://mybucket/prefix/", **settings}
+        )
+        store = build_from_crawler(FilesPipeline, crawler).store
+        assert isinstance(store, S3FilesStore)
+        assert urlparse(store.s3_client.meta.endpoint_url).scheme == expected
+
 
 @pytest.mark.requires_aiobotocore
 @pytest.mark.only_asyncio
@@ -1450,6 +1468,22 @@ class TestS3FilesStoreAsync:
         store = S3FilesStore("s3://mybucket/prefix/", AWS_MAX_POOL_CONNECTIONS=30)
         client = await store._get_aio_client()
         assert client.meta.config.max_pool_connections == 30
+        await store.close()
+
+    @pytest.mark.parametrize(
+        ("config", "expected"),
+        [
+            ({}, "https"),
+            ({"AWS_USE_SSL": None}, "https"),
+            ({"AWS_USE_SSL": True}, "https"),
+            ({"AWS_USE_SSL": False}, "http"),
+        ],
+    )
+    @coroutine_test
+    async def test_use_ssl(self, config: dict[str, Any], expected: str) -> None:
+        store = S3FilesStore("s3://mybucket/prefix/", **config)
+        client = await store._get_aio_client()
+        assert urlparse(client.meta.endpoint_url).scheme == expected
         await store.close()
 
     @coroutine_test
@@ -1776,6 +1810,34 @@ class TestFTPFileStore:
             yield store.persist_file(path, BytesIO(data), info=DUMMY_SPIDER_INFO)
             stat = yield store.stat_file(path, info=DUMMY_SPIDER_INFO)
         assert stat["checksum"] == "ff1575649a39a27c13faa0d37c84bab3"
+
+    @pytest.mark.parametrize(
+        ("uri", "settings", "expected"),
+        [
+            ("ftp://example.com/files", {}, (21, "anonymous", "guest")),
+            (
+                "ftp://user:pass@example.com:2121/files",
+                {"FTP_USER": "", "FTP_PASSWORD": ""},
+                (2121, "user", "pass"),
+            ),
+            (
+                "ftp://example.com/files",
+                {"FTP_USER": None, "FTP_PASSWORD": None},
+                (21, "", ""),
+            ),
+        ],
+    )
+    def test_uri(
+        self,
+        uri: str,
+        settings: dict[str, str | None],
+        expected: tuple[int, str, str],
+    ) -> None:
+        crawler = get_crawler(settings_dict={"FILES_STORE": uri, **settings})
+        store = build_from_crawler(FilesPipeline, crawler).store
+        assert isinstance(store, FTPFilesStore)
+        assert store.host == "example.com"
+        assert (store.port, store.username, store.password) == expected
 
     def test_wrong_uri_scheme(self):
         with pytest.raises(

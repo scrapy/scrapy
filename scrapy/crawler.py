@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 from twisted.internet.defer import Deferred, DeferredList, inlineCallbacks
 
 from scrapy import Spider
-from scrapy.addons import AddonManager
+from scrapy._addons import AddonManager
+from scrapy._extension import ExtensionManager
 from scrapy.core.engine import EngineState, ExecutionEngine
 from scrapy.exceptions import ScrapyDeprecationWarning
-from scrapy.extension import ExtensionManager
 from scrapy.settings import SETTINGS_PRIORITIES, Settings, overridden_settings
 from scrapy.signalmanager import SignalManager
 from scrapy.spiderloader import SpiderLoaderProtocol, get_spider_loader
@@ -33,12 +33,13 @@ from scrapy.utils.log import (
     log_scrapy_info,
 )
 from scrapy.utils.misc import build_from_crawler, load_object
+from scrapy.utils.python import global_object_name
 from scrapy.utils.reactor import (
     _asyncio_reactor_path,
+    _install_reactor,
     _is_asyncio_reactor_installed,
     install_reactor,
     is_reactor_installed,
-    set_asyncio_event_loop,
     verify_installed_asyncio_event_loop,
     verify_installed_reactor,
 )
@@ -181,7 +182,7 @@ class Crawler:
             _configure_logger_levels(self.settings)
             install_scrapy_root_handler(self.settings)
 
-    def _apply_settings(self) -> None:
+    def _apply_settings(self) -> None:  # noqa: PLR0912
         if self.settings.frozen:
             return
 
@@ -212,10 +213,10 @@ class Crawler:
                 # but before something imports twisted.internet.reactor.
                 if reactor_class:
                     # Install a specific reactor.
-                    install_reactor(reactor_class, event_loop)
+                    _install_reactor(reactor_class, event_loop)
                 else:
                     # Install the default one.
-                    from twisted.internet import reactor  # noqa: F401
+                    from twisted.internet import reactor
             elif not is_reactor_installed():
                 # We need a reactor to be already installed.
                 raise RuntimeError(
@@ -229,6 +230,25 @@ class Crawler:
 
             if self._init_reactor or reactor_class:
                 log_reactor_info()
+
+            if not _is_asyncio_reactor_installed():
+                from twisted.internet import reactor
+
+                warnings.warn(
+                    f"Using a Twisted reactor other than {_asyncio_reactor_path}"
+                    f" is deprecated (the installed reactor is {global_object_name(type(reactor))})."
+                    " Remove any custom TWISTED_REACTOR setting and make sure that"
+                    " a different reactor is not installed by code outside Scrapy.",
+                    ScrapyDeprecationWarning,
+                    stacklevel=2,
+                )
+            elif not reactor_class:
+                # TWISTED_REACTOR = None or "" (for "-s TWISTED_REACTOR="), asyncio reactor pre-installed
+                warnings.warn(
+                    'Setting TWISTED_REACTOR to None or "" is deprecated.',
+                    ScrapyDeprecationWarning,
+                    stacklevel=2,
+                )
         else:
             # We expect a reactor to not be installed.
             if is_reactor_installed():
@@ -374,7 +394,7 @@ class Crawler:
 
         .. versionadded:: 2.14
 
-        .. versionchanged:: VERSION
+        .. versionchanged:: 2.20.0
             Calling it while the spider is being opened now closes the spider
             as soon as it is open.
 
@@ -474,7 +494,7 @@ class Crawler:
                 "Crawler.get_item_pipeline() can only be called after the "
                 "crawl engine has been created."
             )
-        return self._get_component(cls, self.engine.scraper.itemproc.middlewares)
+        return self._get_component(cls, self.engine._scraper.itemproc.middlewares)
 
     def get_spider_middleware(self, cls: type[_T]) -> _T | None:
         """Return the run-time instance of a :ref:`spider middleware
@@ -491,7 +511,7 @@ class Crawler:
                 "Crawler.get_spider_middleware() can only be called after the "
                 "crawl engine has been created."
             )
-        return self._get_component(cls, self.engine.scraper.spidermw.middlewares)
+        return self._get_component(cls, self.engine._scraper.spidermw.middlewares)
 
 
 class CrawlerRunnerBase(ABC):
@@ -1067,7 +1087,7 @@ class AsyncCrawlerProcess(CrawlerProcessBase, AsyncCrawlerRunner):
 
     When the :setting:`TWISTED_REACTOR_ENABLED` setting is set to ``True``,
     this class installs a reactor and uses it, otherwise it requires a reactor
-    to not be installed but installs an asyncio event loop and uses it.
+    to not be installed and creates its own asyncio event loop.
 
     :param install_root_handler: whether to install root logging handler
         (default: the :setting:`LOG_INSTALL_ROOT_HANDLER` setting)
@@ -1090,9 +1110,8 @@ class AsyncCrawlerProcess(CrawlerProcessBase, AsyncCrawlerRunner):
         logger.debug("Using AsyncCrawlerProcess")
         self._reactorless_loop: asyncio.AbstractEventLoop | None = None
         self._reactor_import_hook: ReactorImportHook | None = None
-        # We want the asyncio event loop to be installed early, so that it's
-        # always the correct one. And as we do that, we can also install the
-        # reactor here.
+        # The event loop, or the reactor with its event loop, is set up here
+        # and not in start(), because crawl() needs it to create tasks.
         # The ASYNCIO_EVENT_LOOP setting cannot be overridden by add-ons and
         # spiders when using AsyncCrawlerProcess.
         loop_path = self.settings["ASYNCIO_EVENT_LOOP"]
@@ -1101,7 +1120,13 @@ class AsyncCrawlerProcess(CrawlerProcessBase, AsyncCrawlerRunner):
                 raise RuntimeError(
                     "TWISTED_REACTOR_ENABLED is False but a Twisted reactor is installed."
                 )
-            self._reactorless_loop = set_asyncio_event_loop(loop_path)
+            # This loop is not set as the current loop of the thread, so that
+            # it doesn't affect other code, and each AsyncCrawlerProcess
+            # instance has its own loop. User code will still receive it from
+            # get_running_loop().
+            self._reactorless_loop = (
+                load_object(loop_path)() if loop_path else asyncio.new_event_loop()
+            )
             self._reactor_import_hook = install_reactor_import_hook()
         elif is_reactor_installed():
             # The user could install a reactor before this class is instantiated.
@@ -1116,7 +1141,7 @@ class AsyncCrawlerProcess(CrawlerProcessBase, AsyncCrawlerRunner):
         self._reactorless_main_task: asyncio.Future[None] | None = None
 
     def _get_event_loop(self) -> asyncio.AbstractEventLoop:
-        # crawl() can be called before start() runs the loop installed by
+        # crawl() can be called before start() runs the loop created by
         # __init__().
         if self._reactorless_loop is not None:
             return self._reactorless_loop
@@ -1219,6 +1244,13 @@ class AsyncCrawlerProcess(CrawlerProcessBase, AsyncCrawlerRunner):
         # 7. _close_loop() cancels all pending tasks (including
         #    _shutdown_graceful_reactorless()), does finalization and calls loop.close()
 
+        if _has_running_loop():
+            raise RuntimeError(
+                "AsyncCrawlerProcess.start() cannot be called while an asyncio"
+                " event loop is running in the same thread. You can use"
+                " AsyncCrawlerRunner to run spiders in that loop."
+            )
+
         loop = self._reactorless_loop
         assert loop
 
@@ -1257,7 +1289,6 @@ class AsyncCrawlerProcess(CrawlerProcessBase, AsyncCrawlerRunner):
                 uninstall_reactor_import_hook(self._reactor_import_hook)
                 self._reactor_import_hook = None
             self._reactorless_main_task = None
-            asyncio.set_event_loop(None)
             loop.close()
             self._reactorless_loop = None
 

@@ -48,7 +48,7 @@ for additional schemes and to replace or disable default ones:
 Choosing a download handler per request
 ---------------------------------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 The :setting:`DOWNLOAD_HANDLERS_BY_NAME` setting registers handlers under a
 name instead of a URL scheme. Such handlers are only used by requests that ask
@@ -154,6 +154,8 @@ these exceptions.
 
 .. autoexception:: scrapy.exceptions.ResponseDataLossError
 
+.. autoexception:: scrapy.exceptions.ResponseHeadersTooLargeError
+
 .. autoexception:: scrapy.exceptions.UnsupportedURLSchemeError
 
 .. _download-handlers-ref:
@@ -180,6 +182,7 @@ individual handler docs for more differences:
      - Requirements
      - HTTP
      - Proxies
+     - Headers limit
      - Bad headers
      - TLS
      - IPv6
@@ -188,6 +191,7 @@ individual handler docs for more differences:
      - asyncio
      - 1.1
      - HTTP
+     - :setting:`DOWNLOAD_HEADERS_MAXSIZE`
      - Fail
      - Stdlib ``ssl``
      - Yes
@@ -196,6 +200,7 @@ individual handler docs for more differences:
      - Reactor, :ref:`twisted-http2 <extras>` extra
      - 2
      - None
+     - :setting:`DOWNLOAD_HEADERS_MAXSIZE`
      - Not applicable
      - ``cryptography``
      - Needs a setting
@@ -204,6 +209,7 @@ individual handler docs for more differences:
      - Reactor
      - 1.1
      - HTTP
+     - :setting:`DOWNLOAD_HEADERS_MAXSIZE`
      - Skip bad
      - ``cryptography``
      - Needs a setting
@@ -212,6 +218,8 @@ individual handler docs for more differences:
      - asyncio, :ref:`httpx <extras>` extra
      - 1.1, 2
      - HTTP, SOCKS
+     - | HTTP/1.1: 100 KiB
+       | HTTP/2: 64 KiB
      - Fail
      - Stdlib ``ssl``
      - Yes, except through a proxy
@@ -249,7 +257,7 @@ AiohttpDownloadHandler
 
 .. versionadded:: 2.19.0
 
-.. versionchanged:: VERSION
+.. versionchanged:: 2.20.0
     In earlier versions, the handler was not lazy.
 
 .. autoclass:: scrapy.core.downloader.handlers._aiohttp.AiohttpDownloadHandler
@@ -295,6 +303,11 @@ Per-request ``bindaddress`` No (not supported by the library)
 :reqmeta:`body_file`        Yes
 TLS implementation          Standard library ``ssl``
 =========================== =======================================
+
+Other limitations:
+
+-   Responses with more than 128 header lines are rejected, regardless of
+    :setting:`DOWNLOAD_HEADERS_MAXSIZE`.
 
 .. _twisted-http2-handler:
 
@@ -455,6 +468,12 @@ Other limitations:
     limitations of ``httpx``) which may lead to higher resource usage when
     using proxy rotation.
 
+-   ``httpx`` does not allow configuring the response header size limit of its
+    HTTP client, so :setting:`DOWNLOAD_HEADERS_MAXSIZE` and
+    :setting:`DOWNLOAD_HEADERS_WARNSIZE` have no effect. Over HTTP/1.1 the
+    limit is also approximate, as it only applies while the response head is
+    still incomplete, so a complete head slightly above it is accepted.
+
 -   Requests to a URL with an IPv6 address literal, such as
     ``https://[::1]/``, `do not work through a proxy
     <https://github.com/pydantic/httpx2/pull/1091>`__.
@@ -483,7 +502,7 @@ Built-in non-HTTP download handlers reference
 AioftpDownloadHandler
 ---------------------
 
-.. versionadded:: VERSION
+.. versionadded:: 2.20.0
 
 .. autoclass:: scrapy.core.downloader.handlers._aioftp.AioftpDownloadHandler
 

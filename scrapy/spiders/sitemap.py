@@ -21,6 +21,7 @@ from scrapy.utils._compression import (
 )
 from scrapy.utils._sitemap import Sitemap, sitemap_urls_from_robots
 from scrapy.utils.httpobj import urlparse_cached
+from scrapy.utils.url import _origin
 
 if TYPE_CHECKING:
     from scrapy.crawler import Crawler
@@ -97,6 +98,17 @@ class SitemapSpider(Spider):
     ``http://example.com/`` would be retrieved.
     """
 
+    sitemap_schemes: Sequence[str] | None = None
+    """URL schemes that the URLs found in sitemaps and :file:`robots.txt` files
+    may use.
+
+    .. versionadded:: 2.20.0
+
+    If ``None``, they may only use ``http``, ``https`` or the scheme of the
+    sitemap or :file:`robots.txt` file they come from. Use ``()`` to follow
+    URLs regardless of their scheme.
+    """
+
     _max_size: int
     _warn_size: int
     _obey_robotstxt: bool
@@ -123,21 +135,23 @@ class SitemapSpider(Spider):
                 c = cast("CallbackT", getattr(self, c))  # noqa: PLW2901
             self._cbs.append((regex(r), c))
         self._follow: list[re.Pattern[str]] = [regex(x) for x in self.sitemap_follow]
-        self._robots_sitemaps: dict[str, list[str]] = {}
-        self._signal_only_netlocs: set[str] = set()
+        self._robots_sitemaps: dict[tuple[str, str], list[str]] = {}
+        self._signal_only_origins: set[tuple[str, str]] = set()
 
     def _robots_parsed(
         self, robotparser: RobotParser, request: Request, response: Response
     ) -> None:
-        netloc = urlparse_cached(request).netloc
+        origin = _origin(request)
         urls = [urljoin(request.url, url) for url in robotparser.sitemaps()]
-        if netloc in self._signal_only_netlocs:
+        if origin in self._signal_only_origins:
             # No request for this host's robots.txt was sent from start(), so
             # _parse_sitemap() will never run for it; schedule its sitemaps
             # directly instead of stashing them for a response that never arrives.
-            self._signal_only_netlocs.discard(netloc)
+            self._signal_only_origins.discard(origin)
             for url in urls:
-                if any(x.search(url) for x in self._follow):
+                if self._scheme_allowed(url, response.url) and any(
+                    x.search(url) for x in self._follow
+                ):
                     self.crawler.engine.crawl(
                         self.sitemap_request(
                             url,
@@ -148,26 +162,24 @@ class SitemapSpider(Spider):
                         )
                     )
         else:
-            self._robots_sitemaps[netloc] = urls
+            self._robots_sitemaps[origin] = urls
 
     async def start(self) -> AsyncIterator[Any]:
-        sitemap_netlocs = {
-            urlparse_cached(url).netloc
-            for url in self.sitemap_urls
-            if not url.endswith("/robots.txt")
+        sitemap_origins = {
+            _origin(url) for url in self.sitemap_urls if not url.endswith("/robots.txt")
         }
         for url in self.sitemap_urls:
-            netloc = urlparse_cached(url).netloc
+            origin = _origin(url)
             if (
                 self._obey_robotstxt
                 and url.endswith("/robots.txt")
-                and netloc in sitemap_netlocs
+                and origin in sitemap_origins
             ):
                 # RobotsTxtMiddleware will fetch and parse this robots.txt
                 # anyway, to check the other sitemap_urls requests to the same
                 # host, so rely on the robots_parsed signal for it instead of
                 # requesting it a second time here.
-                self._signal_only_netlocs.add(netloc)
+                self._signal_only_origins.add(origin)
                 continue
             yield Request(url, self._parse_sitemap)
 
@@ -237,7 +249,7 @@ class SitemapSpider(Spider):
         """Return the request for the *loc* URL of the sitemap *entry*, to be
         parsed with *callback*.
 
-        .. versionadded:: VERSION
+        .. versionadded:: 2.20.0
 
         Override this method to build those requests differently, e.g. to
         carry sitemap data and request metadata over to *callback*:
@@ -267,8 +279,7 @@ class SitemapSpider(Spider):
     def _parse_sitemap(self, response: Response) -> Iterable[Request]:
         if response.url.endswith("/robots.txt"):
             urls = list(sitemap_urls_from_robots(response.body, base_url=response.url))
-            netloc = urlparse_cached(response).netloc
-            for url in self._robots_sitemaps.pop(netloc, ()):
+            for url in self._robots_sitemaps.pop(_origin(response), ()):
                 if url not in urls:
                     urls.append(url)
             return (
@@ -280,7 +291,8 @@ class SitemapSpider(Spider):
                     response=response,
                 )
                 for url in urls
-                if any(x.search(url) for x in self._follow)
+                if self._scheme_allowed(url, response.url)
+                and any(x.search(url) for x in self._follow)
             )
 
         body = self._get_sitemap_body(response)
@@ -333,7 +345,9 @@ class SitemapSpider(Spider):
     ) -> Iterable[tuple[str, dict[str, Any]]]:
         for loc, entry in _iterlocs(it, self.sitemap_alternate_links):
             loc = urljoin(base_url, loc)  # noqa: PLW2901
-            if any(x.search(loc) for x in self._follow):
+            if self._scheme_allowed(loc, base_url) and any(
+                x.search(loc) for x in self._follow
+            ):
                 yield loc, entry
 
     def _get_urls_and_callbacks_from_urlset(
@@ -341,10 +355,19 @@ class SitemapSpider(Spider):
     ) -> Iterable[tuple[str, CallbackT, dict[str, Any]]]:
         for loc, entry in _iterlocs(it, self.sitemap_alternate_links):
             loc = urljoin(base_url, loc)  # noqa: PLW2901
+            if not self._scheme_allowed(loc, base_url):
+                continue
             for r, c in self._cbs:
                 if r.search(loc):
                     yield loc, c, entry
                     break
+
+    def _scheme_allowed(self, url: str, source_url: str) -> bool:
+        if self.sitemap_schemes is None:
+            schemes = {"http", "https", urlparse_cached(source_url).scheme}
+        else:
+            schemes = set(self.sitemap_schemes)
+        return not schemes or urlparse_cached(url).scheme in schemes
 
     def _get_sitemap_body(self, response: Response) -> bytes | None:
         """Return the sitemap body contained in the given response,

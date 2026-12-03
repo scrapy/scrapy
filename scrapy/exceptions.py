@@ -63,10 +63,10 @@ class CloseSpider(Exception):
     .. versionchanged:: 2.18.0
        Added support for raising it while the spider is starting.
 
-    .. versionchanged:: VERSION
+    .. versionchanged:: 2.20.0
        Added support for raising it from a downloader middleware.
 
-    .. versionadded:: VERSION
+    .. versionadded:: 2.20.0
        The *error* parameter.
 
     *reason* is a string with the reason for closing. *error*, keyword-only,
@@ -143,12 +143,19 @@ class ResponseDataLossError(Exception):
     """Indicates that Scrapy couldn't get a complete response."""
 
 
+class ResponseHeadersTooLargeError(DownloadFailedError):
+    """Indicates that the response headers exceeded
+    :setting:`DOWNLOAD_HEADERS_MAXSIZE`, or the equivalent limit of the
+    underlying HTTP client for :ref:`download handlers
+    <download-handlers-ref>` that do not support that setting."""
+
+
 class DecompressionError(Exception):
     """Raised by
     :class:`~scrapy.downloadermiddlewares.httpcompression.HttpCompressionMiddleware`
     when a response body cannot be decompressed.
 
-    .. versionadded:: VERSION
+    .. versionadded:: 2.20.0
     """
 
 

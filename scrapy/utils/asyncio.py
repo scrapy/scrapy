@@ -23,7 +23,7 @@ from twisted.internet.defer import Deferred
 from twisted.internet.task import LoopingCall, deferLater
 from twisted.internet.threads import deferToThread
 
-from scrapy.utils.asyncgen import as_async_generator
+from scrapy.utils.python import _as_async_generator
 from scrapy.utils.reactor import _is_asyncio_reactor_installed, is_reactor_installed
 
 if TYPE_CHECKING:
@@ -57,51 +57,39 @@ def is_asyncio_available() -> bool:
 
     .. versionadded:: 2.14
 
-    This function returns ``True`` if there is a running asyncio event loop. If
-    there is no such loop, it returns ``True`` if the Twisted reactor that is
-    installed is
-    :class:`~twisted.internet.asyncioreactor.AsyncioSelectorReactor`, returns
-    ``False`` if a different reactor is installed, and raises a
-    :exc:`RuntimeError` if no reactor is installed.
-
-    Code that doesn't directly require a Twisted reactor should use this
-    function while code that requires
-    :class:`~twisted.internet.asyncioreactor.AsyncioSelectorReactor` should
-    also use :func:`~scrapy.utils.reactor.is_reactor_installed`.
-
-    When this returns ``True``, an asyncio loop is installed and used by
-    Scrapy. It's possible to call functions that require it, such as
-    :func:`asyncio.sleep`, and await on :class:`asyncio.Future` objects in
-    Scrapy-related code.
-
-    When this returns ``False``, a non-asyncio Twisted reactor is installed.
-    It's not possible to use asyncio features that require an asyncio event
-    loop or await on :class:`asyncio.Future` objects in Scrapy-related code,
-    but it's possible to await on :class:`~twisted.internet.defer.Deferred`
-    objects.
-
-    .. note:: As this function uses :func:`asyncio.get_running_loop()`, it will
-        only detect the event loop if called in the same thread and from the
-        code that runs inside that loop (this shouldn't be a problem when
-        calling it from code such as spiders and Scrapy components, if Scrapy
-        is run using one of the supported ways).
-
     .. versionchanged:: 2.15.0
         This function now also returns ``True`` if there is a running asyncio
         loop, even if no Twisted reactor is installed.
+
+    .. versionchanged:: VERSION
+        This function now returns ``True`` instead of raising
+        :exc:`RuntimeError` if there is neither a running asyncio loop nor an
+        installed Twisted reactor.
+
+    This function returns ``True`` if there is a running asyncio event loop. If
+    there is no such loop, it returns ``True`` if the Twisted reactor that is
+    installed is
+    :class:`~twisted.internet.asyncioreactor.AsyncioSelectorReactor` or if no
+    reactor is installed, and ``False`` if a different reactor is installed.
+
+    The case when this function returns ``False`` is deprecated, and in a
+    future Scrapy version this function will always return ``True``. Use it
+    only if you need to support non-asyncio reactors or if you want to provide
+    a better error message on those.
     """
 
-    if _has_running_loop():
+    # (not _has_running_loop() and not is_reactor_installed()) means that
+    # either this is very early code (before the reactor/loop are set up) or a
+    # different thread of a reactorless crawl. In either case, returning False
+    # here is only wrong if a non-asyncio reactor will installed later, which
+    # is deprecated.
+    # Doing this is a trade-off, see #7812.
+
+    if _has_running_loop() or not is_reactor_installed():
         return True
 
     # Check if there is an installed asyncio reactor (it doesn't need to be
     # running).
-    if not is_reactor_installed():
-        raise RuntimeError(
-            "is_asyncio_available() called without an installed reactor"
-            " or running asyncio loop."
-        )
-
     return _is_asyncio_reactor_installed()
 
 
@@ -161,7 +149,7 @@ async def _parallel_asyncio(
             semaphore.release()
 
     async with asyncio.TaskGroup() as tg:
-        async for item in as_async_generator(iterable):
+        async for item in _as_async_generator(iterable):
             await semaphore.acquire()
             tg.create_task(work(item))
 
@@ -171,13 +159,13 @@ class AsyncioLoopingCall(Generic[_P, _T]):
     some API and behavior compatibility with
     :class:`~twisted.internet.task.LoopingCall`.
 
+    .. versionadded:: 2.14.0
+
     The function is called every *interval* seconds, independent of the finish
     time of the previous call. If the function  is still running when it's time
     to call it again, calls are skipped until the function finishes.
 
     The function must not return a coroutine or a ``Deferred``.
-
-    .. versionadded:: 2.14.0
     """
 
     def __init__(self, func: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs):
@@ -263,12 +251,15 @@ def create_looping_call(
 ) -> AsyncioLoopingCall[_P, _T] | LoopingCall:
     """Create an instance of a looping call class.
 
+    .. versionadded:: 2.14.0
+
     This creates an instance of
-    :class:`~scrapy.utils.asyncio.AsyncioLoopingCall` or
-    :class:`~twisted.internet.task.LoopingCall`, depending on whether asyncio
+    :class:`scrapy.utils.asyncio.AsyncioLoopingCall` or
+    :class:`twisted.internet.task.LoopingCall`, depending on whether asyncio
     support is available.
 
-    .. versionadded:: 2.14.0
+    Use this function only if you need to support non-asyncio reactors. It will
+    be deprecated in a later Scrapy version.
     """
     if is_asyncio_available():
         return AsyncioLoopingCall(func, *args, **kwargs)
@@ -280,11 +271,14 @@ def call_later(
 ) -> CallLaterResult:
     """Schedule a function to be called after a delay.
 
+    .. versionadded:: 2.14.0
+
     This uses either :meth:`asyncio.loop.call_later` or
     :meth:`reactor.callLater() <twisted.internet.base.ReactorBase.callLater>`,
     depending on whether asyncio support is available.
 
-    .. versionadded:: 2.14.0
+    Use this function only if you need to support non-asyncio reactors. It will
+    be deprecated in a later Scrapy version.
     """
     if is_asyncio_available():
         loop = _get_running_or_installed_loop()
@@ -302,12 +296,12 @@ class CallLaterResult:
     """An universal result for :func:`call_later`, wrapping either
     :class:`asyncio.TimerHandle` or :class:`twisted.internet.base.DelayedCall`.
 
+    .. versionadded:: 2.14.0
+
     The provided API is close to the :class:`asyncio.TimerHandle` one: there is
     no ``active()`` (as there is no such public API in
     :class:`asyncio.TimerHandle`) but ``cancel()`` can be called on already
     called or cancelled instances.
-
-    .. versionadded:: 2.14.0
     """
 
     _timer_handle: asyncio.TimerHandle | None = None
@@ -346,8 +340,11 @@ async def sleep(seconds: float) -> None:
     .. versionadded:: 2.18.0
 
     This uses either :func:`asyncio.sleep` or
-    :func:`~twisted.internet.task.deferLater`, depending on whether asyncio
+    :func:`twisted.internet.task.deferLater`, depending on whether asyncio
     support is available.
+
+    Use this function only if you need to support non-asyncio reactors. It will
+    be deprecated in a later Scrapy version.
     """
     if is_asyncio_available():
         await asyncio.sleep(seconds)
@@ -363,11 +360,14 @@ async def run_in_thread(
 ) -> _T:
     """Call a function in a thread and return its result as a coroutine.
 
+    .. versionadded:: 2.15.0
+
     This uses either :func:`asyncio.to_thread` or
     :func:`twisted.internet.threads.deferToThread`, depending on whether
     asyncio support is available.
 
-    .. versionadded:: 2.15.0
+    Use this function only if you need to support non-asyncio reactors. It will
+    be deprecated in a later Scrapy version.
     """
     if is_asyncio_available():
         return await asyncio.to_thread(func, *args, **kwargs)

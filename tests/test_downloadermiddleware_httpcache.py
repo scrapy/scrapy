@@ -11,13 +11,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest import mock
-from urllib.parse import urlparse
 
 import pytest
 from twisted.internet.defer import Deferred
 
 from scrapy import signals
-from scrapy.core.downloader.middleware import DownloaderMiddlewareManager
+from scrapy.core.downloader._middleware import DownloaderMiddlewareManager
 from scrapy.downloadermiddlewares.httpcache import HttpCacheMiddleware
 from scrapy.exceptions import IgnoreRequest
 from scrapy.extensions.httpcache import DummyPolicy, rfc1123_to_epoch
@@ -1004,7 +1003,7 @@ class TestConcurrentDownloads(TestBase):
 
     policy_class = "scrapy.extensions.httpcache.DummyPolicy"
     storage_class = "scrapy.extensions.httpcache.FilesystemCacheStorage"
-    url = "http://www.example.com"
+    url = "http://www.example.com/"
 
     @contextmanager
     def _manager(
@@ -1204,7 +1203,7 @@ class TestInFlightTracking(TestBase):
 
     policy_class = "scrapy.extensions.httpcache.DummyPolicy"
     storage_class = "scrapy.extensions.httpcache.FilesystemCacheStorage"
-    url = "http://www.example.com"
+    url = "http://www.example.com/"
 
     @coroutine_test
     async def test_garbage_collected_request(self):
@@ -1295,14 +1294,7 @@ class TestFilesystemStorageScope(ScopeTestMixin):
         ("url", "expected"),
         [
             ("http://user:pass@WWW.Example.com:8080/", "www.example.com"),
-            pytest.param(
-                "http://[::1]/",
-                "%3A%3A1",
-                marks=pytest.mark.skipif(
-                    urlparse(Request("http://[::1]/").url).hostname != "::1",
-                    reason="w3lib strips the brackets of IPv6 hosts",
-                ),
-            ),
+            ("http://[::1]/", "%3A%3A1"),
             ("file:///tmp/t.txt", "_"),
         ],
     )

@@ -181,7 +181,7 @@ class FeedStorageProtocol(Protocol):
         """Open the storage for *spider* and return the file-like object that
         item exporters write into.
 
-        .. versionchanged:: VERSION
+        .. versionchanged:: 2.20.0
            This method may now be a coroutine function (``async def``).
         """
 
@@ -191,7 +191,7 @@ class FeedStorageProtocol(Protocol):
         """Store *file*, the file-like object returned by :meth:`open`, and
         close it.
 
-        .. versionchanged:: VERSION
+        .. versionchanged:: 2.20.0
            This method may now be a coroutine function (``async def``).
         """
 
@@ -345,9 +345,9 @@ class S3FeedStorage(BlockingFeedStorage):
     ) -> Self:
         return cls(
             uri,
-            access_key=crawler.settings["AWS_ACCESS_KEY_ID"],
-            secret_key=crawler.settings["AWS_SECRET_ACCESS_KEY"],
-            session_token=crawler.settings["AWS_SESSION_TOKEN"],
+            access_key=crawler.settings.getsecret("AWS_ACCESS_KEY_ID"),
+            secret_key=crawler.settings.getsecret("AWS_SECRET_ACCESS_KEY"),
+            session_token=crawler.settings.getsecret("AWS_SESSION_TOKEN"),
             acl=crawler.settings["FEED_STORAGE_S3_ACL"] or None,
             endpoint_url=crawler.settings["AWS_ENDPOINT_URL"] or None,
             region_name=crawler.settings["AWS_REGION_NAME"] or None,
@@ -962,7 +962,11 @@ class FeedExporter:
         )
 
     async def item_scraped(self, item: Any, spider: Spider) -> None:
-        await maybe_deferred_to_future(self._export_lock.acquire())
+        if not self._export_lock.locked:
+            # Acquiring a free lock fires the returned Deferred right away
+            self._export_lock.acquire()
+        else:
+            await maybe_deferred_to_future(self._export_lock.acquire())
         try:
             await self._export_item(item, spider)
         finally:
