@@ -97,6 +97,7 @@ class Slot:
     transferring: set[Request] = field(default_factory=set, init=False, repr=False)
     lastseen: float = field(default=0, init=False, repr=False)
     latercall: CallLaterResult | None = field(default=None, init=False, repr=False)
+    _next_delay: float | None = field(default=None, init=False, repr=False)
     # Number of requests in queue not sent with
     # ExecutionEngine.download_async().
     _scheduled_queued: int = field(default=0, init=False, repr=False)
@@ -131,6 +132,7 @@ class Slot:
         self.transferring = set()
         self.lastseen = 0
         self.latercall = None
+        self._next_delay = None
         self._scheduled_queued = 0
 
     @property
@@ -515,7 +517,9 @@ class Downloader:
 
         # Delay queue processing if a download_delay is configured
         now = monotonic()
-        delay = slot.download_delay()
+        if slot._next_delay is None:
+            slot._next_delay = slot.download_delay()
+        delay = slot._next_delay
         if delay:
             penalty = delay - now + slot.lastseen
             if penalty > 0:
@@ -530,6 +534,7 @@ class Downloader:
             request, queue_dfd = slot.queue[index]
             del slot.queue[index]
             slot.lastseen = now
+            slot._next_delay = None
             # Do this immediately so that following free_transfer_slots() calls
             # account for this request.
             slot.transferring.add(request)

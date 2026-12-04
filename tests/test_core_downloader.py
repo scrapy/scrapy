@@ -13,6 +13,7 @@ from twisted.internet.endpoints import HostnameEndpoint
 from twisted.internet.protocol import Factory
 from twisted.internet.protocol import Protocol as TxProtocol
 from twisted.internet.ssl import AcceptableCiphers, optionsForClientTLS
+from twisted.internet.task import Clock
 from twisted.protocols.tls import TLSMemoryBIOFactory, TLSMemoryBIOProtocol
 from twisted.web import server, static
 from twisted.web.client import (
@@ -41,7 +42,7 @@ from scrapy.exceptions import DownloadCancelledError, ScrapyDeprecationWarning
 from scrapy.http import Response
 from scrapy.resolver import dnscache
 from scrapy.utils._deps_compat import PYOPENSSL_SET_CIPHER_LIST_TMP_CONN
-from scrapy.utils.asyncio import sleep
+from scrapy.utils.asyncio import CallLaterResult, sleep
 from scrapy.utils.defer import (
     _schedule_coro,
     deferred_from_coro,
@@ -241,6 +242,36 @@ async def test_delay_meta_stale_deadline() -> None:
     finally:
         downloader.close()
     assert delay - _DELAY_TOLERANCE <= elapsed < 2 * delay
+
+
+@coroutine_test
+async def test_download_delay_drawn_once_per_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = Clock()
+    clock.advance(1000)
+    monkeypatch.setattr("scrapy.core.downloader.monotonic", clock.seconds)
+    monkeypatch.setattr(
+        "scrapy.core.downloader.call_later",
+        lambda *args: CallLaterResult.from_twisted(clock.callLater(*args)),
+    )
+    drawn_for_first, drawn_for_second, drawn_again = 1.0, 1.25, 1.5
+    delay_draws = iter([drawn_for_first, drawn_for_second, drawn_again])
+    monkeypatch.setattr(Slot, "download_delay", lambda self: next(delay_draws))
+    downloader = _downloader()
+
+    try:
+        downloader.fetch(Request("data:,first"))
+        downloader.fetch(Request("data:,second"))
+        await sleep(0)
+        (slot,) = downloader.slots.values()
+        first_sent_at = slot.lastseen
+        clock.advance(drawn_for_second)
+        second_sent_at = slot.lastseen
+    finally:
+        downloader.close()
+
+    assert second_sent_at - first_sent_at == drawn_for_second
 
 
 class DelaySpider(MockServerSpider):
