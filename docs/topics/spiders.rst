@@ -411,6 +411,10 @@ XMLFeedSpider
     :members:
     :exclude-members: parse_nodes
 
+    .. automethod:: adapt_response
+
+    .. automethod:: process_results
+
 
 XMLFeedSpider example
 ~~~~~~~~~~~~~~~~~~~~~
@@ -451,6 +455,10 @@ CSVFeedSpider
 
 .. autoclass:: CSVFeedSpider
     :members:
+
+    .. automethod:: adapt_response
+
+    .. automethod:: process_results
 
 CSVFeedSpider example
 ~~~~~~~~~~~~~~~~~~~~~

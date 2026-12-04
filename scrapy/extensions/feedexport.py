@@ -664,6 +664,47 @@ class FeedSlot:
             await _maybe_coroutine(self.exporter.finish_exporting)
             self._exporting = False
 
+    def _get_file(self) -> IO[bytes]:
+        """Return the file to pass to the storage, finishing any
+        post-processing first."""
+        assert self.file
+        if isinstance(self.file, PostProcessingManager):
+            self.file.close()
+            return self.file.file
+        return self.file
+
+
+class _BackgroundTasks:
+    """Run coroutines without waiting for them, keeping track of those still
+    running so that they can be awaited later."""
+
+    def __init__(self) -> None:
+        self._pending: list[asyncio.Task[None] | Deferred[None]] = []
+
+    def start(self, coro: Coroutine[Any, Any, None]) -> None:
+        if is_asyncio_available():
+            task = asyncio.create_task(coro)
+            self._pending.append(task)
+            task.add_done_callback(self._pending.remove)
+        else:
+            dfd = deferred_from_coro(coro)
+            self._pending.append(dfd)
+            dfd.addBoth(self._untrack, dfd)
+
+    def _untrack(self, result: Any, dfd: Deferred[None]) -> Any:
+        self._pending.remove(dfd)
+        return result
+
+    async def wait(self) -> None:
+        """Wait until the tasks still running have finished."""
+        if self._pending:  # pragma: no branch
+            if is_asyncio_available():
+                await asyncio.wait(
+                    cast("list[asyncio.Task[None]]", list(self._pending))
+                )
+            else:
+                await DeferredList(cast("list[Deferred[None]]", list(self._pending)))
+
 
 class FeedExporter:
     @classmethod
@@ -684,7 +725,7 @@ class FeedExporter:
         self.slots: list[FeedSlot] = []
         self.filters: dict[str, ItemFilter] = {}
         self.processors: dict[str, _ItemProcessor | None] = {}
-        self._pending_close_tasks: list[asyncio.Task[None] | Deferred[None]] = []
+        self._slot_closing_tasks = _BackgroundTasks()
         # Item export may await user-defined code (e.g. an async def
         # export_item() method), while item_scraped signals are sent
         # concurrently (see the CONCURRENT_ITEMS setting). This lock prevents
@@ -703,30 +744,14 @@ class FeedExporter:
                 category=ScrapyDeprecationWarning,
                 stacklevel=2,
             )
-            uri = self.settings["FEED_URI"]
-            # handle pathlib.Path objects
-            uri = str(uri.absolute()) if isinstance(uri, Path) else str(uri)
-            feed_options = {"format": self.settings["FEED_FORMAT"]}
-            self.feeds[uri] = feed_complete_default_values_from_settings(
-                feed_options, self.settings, uri
+            self._add_feed(
+                self.settings["FEED_URI"], {"format": self.settings["FEED_FORMAT"]}
             )
-            self.filters[uri] = self._load_filter(feed_options)
-            self.processors[uri] = self._load_processor(feed_options)
         # End: Backward compatibility for FEED_URI and FEED_FORMAT settings
 
         # 'FEEDS' setting takes precedence over 'FEED_URI'
         for settings_uri, feed_options in self.settings.getdict("FEEDS").items():
-            # handle pathlib.Path objects
-            uri = (
-                str(settings_uri.absolute())
-                if isinstance(settings_uri, Path)
-                else str(settings_uri)
-            )
-            self.feeds[uri] = feed_complete_default_values_from_settings(
-                feed_options, self.settings, uri
-            )
-            self.filters[uri] = self._load_filter(feed_options)
-            self.processors[uri] = self._load_processor(feed_options)
+            self._add_feed(settings_uri, feed_options)
 
         self.storages: dict[str, type[FeedStorageProtocol]] = self._load_components(
             "FEED_STORAGES"
@@ -754,6 +779,16 @@ class FeedExporter:
                 raise NotConfigured
             if not self._exporter_supported(feed_options["format"]):
                 raise NotConfigured
+
+    def _add_feed(self, uri: str | Path, feed_options: dict[str, Any]) -> None:
+        """Register the feed with the specified *uri* and *feed_options*,
+        filling in missing options from settings."""
+        uri = str(uri.absolute()) if isinstance(uri, Path) else str(uri)
+        self.feeds[uri] = feed_complete_default_values_from_settings(
+            feed_options, self.settings, uri
+        )
+        self.filters[uri] = self._load_filter(feed_options)
+        self.processors[uri] = self._load_processor(feed_options)
 
     def open_spider(self, spider: Spider) -> None:
         self._slots_initialized = False
@@ -845,48 +880,15 @@ class FeedExporter:
         for slot in self.slots:
             self._schedule_slot_close(slot, spider)
 
-        if self._pending_close_tasks:  # pragma: no branch
-            if is_asyncio_available():
-                await asyncio.wait(
-                    cast("list[asyncio.Task[None]]", list(self._pending_close_tasks))
-                )
-            else:
-                await DeferredList(
-                    cast("list[Deferred[None]]", list(self._pending_close_tasks))
-                )
+        await self._slot_closing_tasks.wait()
 
         # Send FEED_EXPORTER_CLOSED signal
         await self.crawler.signals.send_catch_log_async(signals.feed_exporter_closed)
 
-    def _schedule_slot_close(
-        self, slot: FeedSlot, spider: Spider
-    ) -> asyncio.Task[None] | Deferred[None]:
-        """Start closing the slot without waiting for it to finish, keeping
-        track of the pending work so that it can be awaited in
-        :meth:`close_spider` if it hasn't finished by then."""
-        aw: asyncio.Task[None] | Deferred[None]
-        coro = self._close_slot(slot, spider)
-        if is_asyncio_available():
-            aw = asyncio.create_task(coro)
-            self._pending_close_tasks.append(aw)
-            aw.add_done_callback(self._pending_close_tasks.remove)
-        else:
-            aw = deferred_from_coro(coro)
-            self._pending_close_tasks.append(aw)
-            aw.addBoth(self._untrack_pending_close_task, aw)
-        return aw
-
-    def _untrack_pending_close_task(self, result: Any, aw: Deferred[None]) -> Any:
-        self._pending_close_tasks.remove(aw)
-        return result
-
-    @staticmethod
-    def _get_file(slot_: FeedSlot) -> IO[bytes]:
-        assert slot_.file
-        if isinstance(slot_.file, PostProcessingManager):
-            slot_.file.close()
-            return slot_.file.file
-        return slot_.file
+    def _schedule_slot_close(self, slot: FeedSlot, spider: Spider) -> None:
+        """Start closing the slot without waiting for it to finish, so that
+        :meth:`close_spider` can wait for it if it hasn't finished by then."""
+        self._slot_closing_tasks.start(self._close_slot(slot, spider))
 
     async def _close_slot(self, slot: FeedSlot, spider: Spider) -> None:
         if slot._skipped:
@@ -903,25 +905,25 @@ class FeedExporter:
             # In this case, the file is not stored, so no processing is required.
             return
 
-        logmsg = f"{slot.format} feed ({slot.itemcount} items) in: {slot.uri}"
+        feed_description = f"{slot.format} feed ({slot.itemcount} items) in: {slot.uri}"
         slot_type = type(slot.storage).__name__
         self.crawler.stats.inc_value(
             f"feedexport/item_count/{slot_type}", slot.itemcount
         )
         try:
-            await ensure_awaitable(slot.storage.store(self._get_file(slot)))
+            await ensure_awaitable(slot.storage.store(slot._get_file()))
         except FileExistsError:
             self._skip(slot)
             self.crawler.stats.inc_value(f"feedexport/failed_count/{slot_type}")
         except Exception:
             logger.exception(
                 "Error storing %s",
-                logmsg,
+                feed_description,
                 extra={"spider": spider},
             )
             self.crawler.stats.inc_value(f"feedexport/failed_count/{slot_type}")
         else:
-            logger.info("Stored %s", logmsg, extra={"spider": spider})
+            logger.info("Stored %s", feed_description, extra={"spider": spider})
             self.crawler.stats.inc_value(f"feedexport/success_count/{slot_type}")
 
         await self.crawler.signals.send_catch_log_async(
@@ -999,20 +1001,20 @@ class FeedExporter:
                 # this feed still cover the same items as those of any other
                 # feed.
                 slot.itemcount += 1
-                # create new slot for each slot with itemcount == FEED_EXPORT_BATCH_ITEM_COUNT and close the old one
-                if (
-                    self.feeds[slot.uri_template]["batch_item_count"]
-                    and slot.itemcount
-                    >= self.feeds[slot.uri_template]["batch_item_count"]
-                ):
+                feed_options = self.feeds[slot.uri_template]
+                batch_item_count = feed_options["batch_item_count"]
+                is_batch_full = bool(batch_item_count) and (
+                    slot.itemcount >= batch_item_count
+                )
+                if is_batch_full:
                     uri_params = self._get_uri_params(
-                        spider, self.feeds[slot.uri_template]["uri_params"], slot
+                        spider, feed_options["uri_params"], slot
                     )
                     self._schedule_slot_close(slot, spider)
                     slot = self._start_new_batch(  # noqa: PLW2901
                         batch_id=slot.batch_id + 1,
                         uri=apply_uri_params(slot.uri_template, uri_params),
-                        feed_options=self.feeds[slot.uri_template],
+                        feed_options=feed_options,
                         spider=spider,
                         uri_template=slot.uri_template,
                     )
@@ -1111,12 +1113,12 @@ class FeedExporter:
         params["time"] = utc_now.replace(microsecond=0).isoformat().replace(":", "-")
         params["batch_time"] = utc_now.isoformat().replace(":", "-")
         params["batch_id"] = slot.batch_id + 1 if slot is not None else 1
-        uripar_function: UriParamsCallableT = (
+        process_uri_params: UriParamsCallableT = (
             load_object(uri_params_function)
             if uri_params_function
             else lambda params, _: params
         )
-        new_params = uripar_function(params, spider)
+        new_params = process_uri_params(params, spider)
         return new_params if new_params is not None else params
 
     def _load_filter(self, feed_options: dict[str, Any]) -> ItemFilter:
