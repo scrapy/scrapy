@@ -129,6 +129,12 @@ class TestGenspiderCommand(TestProjectBase):
             spider.resolve()
         )
 
+    def test_empty_name(self, proj_path: Path) -> None:
+        returncode, _, err = proc("genspider", "", "test.com", cwd=proj_path)
+        assert returncode == 2
+        assert "The spider name cannot be empty." in err
+        assert "IndexError" not in err
+
     def test_same_name_as_project(self, proj_path: Path) -> None:
         _, out, err = proc("genspider", self.project_name, "test.com", cwd=proj_path)
         assert "Cannot create a spider with the same name as your project" in out, err

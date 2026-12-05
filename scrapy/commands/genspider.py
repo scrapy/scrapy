@@ -110,6 +110,8 @@ class Command(ScrapyCommand):
             raise UsageError
 
         name, url = args[0:2]
+        if not name:
+            raise UsageError("The spider name cannot be empty.")
         url = verify_url_scheme(url)
         module = sanitize_module_name(name)
 
