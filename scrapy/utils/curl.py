@@ -74,6 +74,11 @@ def _parse_headers_and_cookies(
         else:
             continue
         name = name.strip()
+        if not name or name.startswith(":"):
+            # HTTP/2 pseudo-headers, such as ":authority", are not request
+            # headers. Firefox and other tools copy them into the cURL
+            # command, and they would end up as a header with an empty name.
+            continue
         if name.title() == "Cookie":
             for name, morsel in SimpleCookie(val or "").items():
                 cookies[name] = morsel.value
@@ -190,6 +195,43 @@ def _normalize_curl_command(curl_command: str) -> str:
     return "".join(result)
 
 
+def _is_option_like(arg: str) -> bool:
+    """Whether *arg* looks like an option rather than a value."""
+    if not arg.startswith("-") or arg == "-":
+        return False
+    try:
+        float(arg)
+    except ValueError:
+        return True
+    return False
+
+
+def _drop_unknown_options(curl_args: list[str], unknown: set[str]) -> list[str]:
+    """Remove the unknown options from *curl_args*, and the value each one takes.
+
+    argparse reads the value of an unknown option as the positional URL, so
+    the value has to go with the option. A value is only dropped when another
+    argument is left that can be the URL, because an unknown option may take
+    no value at all.
+    """
+    result: list[str] = []
+    index = 0
+    while index < len(curl_args):
+        token = curl_args[index]
+        if token not in unknown:
+            result.append(token)
+            index += 1
+            continue
+        index += 1
+        if index < len(curl_args) and not _is_option_like(curl_args[index]):
+            value = curl_args[index]
+            index += 1
+            if not any(not _is_option_like(later) for later in curl_args[index:]):
+                # Nothing else can be the URL, so this argument is it.
+                result.append(value)
+    return result
+
+
 def curl_to_request_kwargs(
     curl_command: str, ignore_unknown_options: bool = True
 ) -> dict[str, Any]:
@@ -210,11 +252,17 @@ def curl_to_request_kwargs(
     parsed_args, argv = curl_parser.parse_known_args(curl_args[1:])
 
     if argv:
-        msg = f"Unrecognized options: {', '.join(argv)}"
+        unknown_options = [arg for arg in argv if _is_option_like(arg)]
+        msg = f"Unrecognized options: {', '.join(unknown_options or argv)}"
         if ignore_unknown_options:
             warnings.warn(msg, stacklevel=2)
         else:
             raise ValueError(msg)
+        # argparse reads the value of an unknown option as the URL, so the
+        # option and its value are removed before parsing again.
+        parsed_args, _ = curl_parser.parse_known_args(
+            _drop_unknown_options(curl_args[1:], set(unknown_options))
+        )
 
     url = parsed_args.url
 

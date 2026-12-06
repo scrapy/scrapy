@@ -102,6 +102,68 @@ class TestCurlToRequestKwargs:
         }
         self._test_command(curl_command, expected_result)
 
+    @pytest.mark.parametrize(
+        "curl_command",
+        [
+            # An unknown option that takes a value: argparse would read the
+            # value as the URL.
+            "curl -x http://127.0.0.1:8080 https://example.org/get",
+            "curl -A user-agent https://example.org/get",
+            # An unknown option that takes no value.
+            "curl --unknown-flag https://example.org/get",
+            "curl https://example.org/get --unknown-flag",
+            # The unknown option before or after a known one.
+            "curl -x proxy -H 'X-A: b' https://example.org/get",
+            "curl -H 'X-A: b' -x proxy https://example.org/get",
+        ],
+    )
+    def test_an_unrecognized_option_does_not_change_the_url(self, curl_command):
+        """The value of an unknown option must not be read as the URL."""
+        with warnings.catch_warnings():  # avoid warning when executing tests
+            warnings.filterwarnings(
+                "ignore", category=UserWarning, message="Unrecognized options:"
+            )
+            result = curl_to_request_kwargs(curl_command)
+        assert result["url"] == "https://example.org/get"
+
+    def test_the_unrecognized_option_is_reported(self):
+        with pytest.warns(UserWarning, match=r"^Unrecognized options: -x$"):
+            curl_to_request_kwargs(
+                "curl -x http://127.0.0.1:8080 https://example.org/get"
+            )
+
+    def test_the_url_is_not_reported_as_an_unrecognized_option(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            curl_to_request_kwargs(
+                "curl -x http://127.0.0.1:8080 https://example.org/get"
+            )
+        assert "example.org" not in str(caught[0].message)
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            ":authority: example.org",
+            ":path: /get",
+            ":method: GET",
+            ": value",
+        ],
+    )
+    def test_get_pseudo_header_is_not_sent(self, header):
+        """HTTP/2 pseudo-headers are not request headers."""
+        curl_command = f'curl "https://example.org/" -H "{header}"'
+        expected_result = {"method": "GET", "url": "https://example.org/"}
+        self._test_command(curl_command, expected_result)
+
+    def test_get_pseudo_header_does_not_hide_following_header(self):
+        curl_command = 'curl "https://example.org/" -H ":authority: example.org" -H "X-Other: value"'
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.org/",
+            "headers": [("X-Other", "value")],
+        }
+        self._test_command(curl_command, expected_result)
+
     def test_get_cookie_option(self):
         curl_command = 'curl "http://example.org/" -b "a=1; b=2"'
         expected_result = {
