@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -13,6 +14,7 @@ from scrapy.utils.conf import (
     closest_scrapy_cfg,
     feed_complete_default_values_from_settings,
     feed_process_params_from_cli,
+    get_config,
     get_sources,
 )
 
@@ -73,6 +75,35 @@ class TestBuildComponentList:
 
 def test_get_sources():
     assert get_sources() == [*get_sources(use_closest=False), closest_scrapy_cfg()]
+
+
+def test_get_config_logs_the_config_file(tmp_path: Path, monkeypatch, caplog) -> None:
+    """The config file in use is logged, so that it is easy to tell which
+    project Scrapy is running in."""
+    config = tmp_path / "scrapy.cfg"
+    config.write_text("[settings]\ndefault = myproject\n")
+    monkeypatch.setattr(
+        "scrapy.utils.conf.get_sources", lambda use_closest=True: [str(config)]
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="scrapy.utils.conf"):
+        cfg = get_config()
+
+    assert cfg.get("settings", "default") == "myproject"
+    assert f"Using config file {config}" in caplog.text
+
+
+def test_get_config_logs_no_config_file(tmp_path: Path, monkeypatch, caplog) -> None:
+    """Nothing is logged when no config file is found."""
+    monkeypatch.setattr(
+        "scrapy.utils.conf.get_sources",
+        lambda use_closest=True: [str(tmp_path / "missing.cfg")],
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="scrapy.utils.conf"):
+        get_config()
+
+    assert "Using config file" not in caplog.text
 
 
 def test_arglist_to_dict():

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import numbers
 import os
 import sys
@@ -16,6 +17,8 @@ from scrapy.utils.python import without_none_values
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping
+
+logger = logging.getLogger(__name__)
 
 
 def build_component_list(
@@ -109,6 +112,10 @@ def get_config(use_closest: bool = True) -> ConfigParser:
     sources = get_sources(use_closest)
     cfg = ConfigParser()
     cfg.read(sources)
+    for source in sources:
+        # An empty source means no scrapy.cfg was found nearby.
+        if source and Path(source).exists():
+            logger.debug(f"Using config file {source}")
     return cfg
 
 
