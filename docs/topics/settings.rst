@@ -1094,6 +1094,10 @@ Default: ``1`` (:ref:`fallback <default-settings>`: ``0``)
 
 Minimum seconds to wait between 2 consecutive requests to the same domain.
 
+When :setting:`DOWNLOAD_DELAY` is ``0``, no minimum delay is applied. The
+request rate is then limited by the configured concurrency, the response time,
+and the available CPU and network capacity.
+
 Use :setting:`DOWNLOAD_DELAY` to throttle your crawling speed, to avoid hitting
 servers too hard.
 
