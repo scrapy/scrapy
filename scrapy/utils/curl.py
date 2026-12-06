@@ -42,8 +42,12 @@ curl_parser.add_argument("url")
 curl_parser.add_argument("-H", "--header", dest="headers", action="append")
 curl_parser.add_argument("-X", "--request", dest="method")
 curl_parser.add_argument("-b", "--cookie", dest="cookies", action="append")
-curl_parser.add_argument("-d", "--data", "--data-raw", dest="data", action=DataAction)
+curl_parser.add_argument(
+    "-d", "--data", "--data-raw", "--data-binary", dest="data", action=DataAction
+)
 curl_parser.add_argument("-u", "--user", dest="auth")
+curl_parser.add_argument("-A", "--user-agent", dest="user_agent")
+curl_parser.add_argument("-e", "--referer", dest="referer")
 
 
 safe_to_ignore_arguments = [
@@ -57,6 +61,25 @@ safe_to_ignore_arguments = [
 
 for argument in safe_to_ignore_arguments:
     curl_parser.add_argument(*argument, action="store_true")
+
+
+def _add_user_agent_and_referer(
+    headers: list[tuple[str, str | bytes | None]],
+    parsed_args: argparse.Namespace,
+) -> None:
+    """Add the headers that the -A and -e options set.
+
+    A header of the same name passed with -H takes precedence, as it does in
+    curl.
+    """
+    for name, value in (
+        ("User-Agent", parsed_args.user_agent),
+        ("Referer", parsed_args.referer),
+    ):
+        if value is not None and not any(
+            header.lower() == name.lower() for header, _ in headers
+        ):
+            headers.append((name, value))
 
 
 def _parse_headers_and_cookies(
@@ -79,6 +102,8 @@ def _parse_headers_and_cookies(
                 cookies[name] = morsel.value
         else:
             headers.append((name, val))
+
+    _add_user_agent_and_referer(headers, parsed_args)
 
     for cookie_param in parsed_args.cookies or ():
         # curl can treat this parameter as either "key=value; key2=value2" pairs, or a filename.

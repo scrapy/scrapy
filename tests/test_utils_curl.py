@@ -102,6 +102,49 @@ class TestCurlToRequestKwargs:
         }
         self._test_command(curl_command, expected_result)
 
+    @pytest.mark.parametrize("option", ["-A", "--user-agent"])
+    def test_get_user_agent_option(self, option):
+        curl_command = f'curl "https://example.org/" {option} "my-agent"'
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.org/",
+            "headers": [("User-Agent", "my-agent")],
+        }
+        self._test_command(curl_command, expected_result)
+
+    @pytest.mark.parametrize("option", ["-e", "--referer"])
+    def test_get_referer_option(self, option):
+        curl_command = (
+            f'curl "https://example.org/" {option} "https://ref.example.org/"'
+        )
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.org/",
+            "headers": [("Referer", "https://ref.example.org/")],
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_get_user_agent_option_does_not_override_a_header(self):
+        """A header of the same name passed with -H takes precedence, as in curl."""
+        curl_command = (
+            'curl "https://example.org/" -A "my-agent" -H "User-Agent: other"'
+        )
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.org/",
+            "headers": [("User-Agent", "other")],
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_post_data_binary(self):
+        curl_command = 'curl "https://example.org/" --data-binary "a=1"'
+        expected_result = {
+            "method": "POST",
+            "url": "https://example.org/",
+            "body": "a=1",
+        }
+        self._test_command(curl_command, expected_result)
+
     def test_get_cookie_option(self):
         curl_command = 'curl "http://example.org/" -b "a=1; b=2"'
         expected_result = {
