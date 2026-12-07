@@ -270,6 +270,6 @@ class Headers(dict):  # type: ignore[type-arg]
         ]
 
     def __copy__(self) -> Self:
-        return self.__class__(self)
+        return self.__class__(self, encoding=self.encoding)
 
     copy = __copy__

@@ -166,6 +166,16 @@ def test_copy() -> None:
     assert isinstance(h2, Headers)
 
 
+@pytest.mark.parametrize("use_method", [False, True])
+def test_copy_preserves_encoding(use_method: bool) -> None:
+    h1 = Headers({"X-Name": "café"}, encoding="latin1")
+    h2 = h1.copy() if use_method else copy.copy(h1)
+    assert h2.encoding == "latin1"
+    assert h2.to_tuple_list() == [("X-Name", "café")]
+    h2["X-Other"] = "café"
+    assert h2["X-Other"] == b"caf\xe9"
+
+
 def test_appendlist() -> None:
     h1 = Headers({"header1": "value1"})
     h1.appendlist("header1", "value3")
