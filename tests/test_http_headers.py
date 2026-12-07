@@ -1,4 +1,8 @@
 import copy
+import operator
+import pickle
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -89,6 +93,47 @@ def test_key_case_of_first_spelling_wins() -> None:
     assert list(h.keys()) == [b"ACCEPT"]
 
 
+@pytest.mark.parametrize(
+    "remove",
+    [
+        pytest.param(lambda h: operator.delitem(h, "A"), id="del"),
+        pytest.param(lambda h: h.pop("A"), id="pop"),
+        pytest.param(Headers.popitem, id="popitem"),
+        pytest.param(Headers.clear, id="clear"),
+    ],
+)
+def test_key_case_after_removal(remove: Callable[[Headers], object]) -> None:
+    h = Headers({"A": "1"})
+    remove(h)
+    assert "A" not in h
+    assert "a" not in h
+
+    h["a"] = "2"
+    assert list(h.keys()) == [b"a"]
+    assert h["A"] == b"2"
+    assert h["a"] == b"2"
+
+
+@pytest.mark.parametrize(
+    "add",
+    [
+        pytest.param(lambda h: operator.setitem(h, "A", object()), id="setitem"),
+        pytest.param(lambda h: h.setdefault("A", object()), id="setdefault"),
+        pytest.param(lambda h: h.appendlist("A", object()), id="appendlist"),
+        pytest.param(lambda h: h.update([("A", "1"), ("B", object())]), id="update"),
+        pytest.param(lambda h: h.__ior__({"A": object()}), id="ior"),
+    ],
+)
+def test_key_case_after_invalid_value(add: Callable[[Headers], object]) -> None:
+    h = Headers()
+    with pytest.raises(TypeError, match="Unsupported value type"):
+        add(h)
+    assert "A" not in h
+
+    h["a"] = "1"
+    assert list(h.keys()) == [b"a"]
+
+
 def test_delete_and_contains() -> None:
     h = Headers()
     h["Content-Type"] = "text/html"
@@ -108,6 +153,15 @@ def test_pop() -> None:
         h.pop("X-Forwarded-For")
 
 
+def test_popitem() -> None:
+    h = Headers({"A": "1", "B": ["2", "3"]})
+    assert h.popitem() == (b"B", [b"2", b"3"])
+    assert list(h.keys()) == [b"A"]
+    assert h["a"] == b"1"
+    with pytest.raises(KeyError):
+        Headers().popitem()
+
+
 def test_setdefault() -> None:
     h = Headers()
     hlist = ["ip1", "ip2"]
@@ -119,6 +173,15 @@ def test_setdefault() -> None:
     olist = h.setdefault("X-Forwarded-For", "ip1")
     assert h.getlist("X-Forwarded-For") == [b"ip1"]
     assert h.getlist("X-Forwarded-For") is olist
+
+
+def test_setdefault_key_case() -> None:
+    h = Headers({"Accept": "a"})
+    assert h.setdefault("ACCEPT", "b") == [b"a"]
+    assert h.setdefault("X-New", "c") == [b"c"]
+    assert list(h.keys()) == [b"Accept", b"X-New"]
+    assert h.getlist("accept") == [b"a"]
+    assert h.getlist("x-new") == [b"c"]
 
 
 def test_has_key() -> None:
@@ -157,6 +220,23 @@ def test_update() -> None:
     assert h.getlist("X-Forwarded-For") == [b"ip1", b"ip2"]
 
 
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param({"ACCEPT": "b", "X-New": ["c", "d"]}, id="dict"),
+        pytest.param([("ACCEPT", "b"), ("X-New", "c"), ("x-new", "d")], id="pairs"),
+        pytest.param(Headers({"ACCEPT": "b", "X-New": ["c", "d"]}), id="headers"),
+    ],
+)
+def test_ior(other: dict[str, Any] | list[tuple[str, str]] | Headers) -> None:
+    h = original = Headers({"Accept": "a"})
+    h |= other
+    assert h is original
+    assert list(h.keys()) == [b"Accept", b"X-New"]
+    assert h.getlist("accept") == [b"b"]
+    assert h.getlist("x-new") == [b"c", b"d"]
+
+
 def test_copy() -> None:
     h1 = Headers({"header1": ["value1", "value2"]})
     h2 = copy.copy(h1)
@@ -164,6 +244,37 @@ def test_copy() -> None:
     assert h1.getlist("header1") == h2.getlist("header1")
     assert h1.getlist("header1") is not h2.getlist("header1")
     assert isinstance(h2, Headers)
+
+
+def test_deepcopy() -> None:
+    h1 = Headers({"Header1": ["value1", "value2"]}, encoding="latin1")
+    h2 = copy.deepcopy(h1)
+    assert h1 == h2
+    assert h2.encoding == "latin1"
+    assert h2.getlist("header1") == [b"value1", b"value2"]
+    assert h2.getlist("header1") is not h1.getlist("header1")
+
+
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+def test_pickle(protocol: int) -> None:
+    h1 = Headers({"Header1": ["value1", "value2"]}, encoding="latin1")
+    h2 = pickle.loads(pickle.dumps(h1, protocol=protocol))
+    assert h1 == h2
+    assert h2.encoding == "latin1"
+    assert h2.getlist("header1") == [b"value1", b"value2"]
+
+
+@pytest.mark.parametrize("copy_func", [copy.copy, copy.deepcopy])
+def test_copy_key_case_is_independent(
+    copy_func: Callable[[Headers], Headers],
+) -> None:
+    h1 = Headers({"A": "1"})
+    h2 = copy_func(h1)
+    del h2["a"]
+    h2["a"] = "2"
+    assert list(h1.keys()) == [b"A"]
+    assert h1["a"] == b"1"
+    assert list(h2.keys()) == [b"a"]
 
 
 def test_appendlist() -> None:

@@ -40,6 +40,16 @@ class Headers(dict):  # type: ignore[type-arg]
     do not add it.
     """
 
+    # Maps the lowercase form of each stored name to the stored name.
+    _lower_keys: dict[bytes, bytes]
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        self = super().__new__(cls, *args, **kwargs)
+        # Unpickling does not call __init__(), and it sets the items before it
+        # restores the attributes, so the index cannot be created in __init__().
+        self._lower_keys = {}
+        return self
+
     def __init__(
         self,
         seq: Mapping[str, Any]
@@ -54,10 +64,23 @@ class Headers(dict):  # type: ignore[type-arg]
             self.update(seq)
 
     def __setitem__(self, key: str | bytes, value: Any) -> None:
-        dict.__setitem__(self, self._normkey(key), self._normvalue(value))
+        key = self._normkey(key)
+        dict.__setitem__(self, key, self._normvalue(value))
+        self._lower_keys[key.lower()] = key
 
     def __delitem__(self, key: str | bytes) -> None:
-        dict.__delitem__(self, self._normkey(key))
+        key = self._normkey(key)
+        dict.__delitem__(self, key)
+        self._lower_keys.pop(key.lower(), None)
+
+    def __ior__(  # type: ignore[misc,override]
+        self,
+        other: Mapping[str, Any]
+        | Mapping[bytes, Any]
+        | Iterable[tuple[str | bytes, Any]],
+    ) -> Self:
+        self.update(other)
+        return self
 
     def __contains__(self, key: str | bytes) -> bool:  # type: ignore[override]
         return dict.__contains__(self, self._normkey(key))
@@ -75,7 +98,10 @@ class Headers(dict):  # type: ignore[type-arg]
 
         A header set to ``None`` is not considered missing.
         """
-        return dict.setdefault(self, self._normkey(key), self._normvalue(def_val))
+        key = self._normkey(key)
+        value = dict.setdefault(self, key, self._normvalue(def_val))
+        self._lower_keys[key.lower()] = key
+        return value
 
     @classmethod
     def fromkeys(  # type: ignore[override]
@@ -90,7 +116,19 @@ class Headers(dict):  # type: ignore[type-arg]
         return cls((k, value) for k in keys)
 
     def pop(self, key: str | bytes, *args: Any) -> Any:
-        return dict.pop(self, self._normkey(key), *args)
+        key = self._normkey(key)
+        value = dict.pop(self, key, *args)
+        self._lower_keys.pop(key.lower(), None)
+        return value
+
+    def popitem(self) -> tuple[bytes, list[bytes]]:
+        key, value = dict.popitem(self)
+        self._lower_keys.pop(key.lower(), None)
+        return key, value
+
+    def clear(self) -> None:
+        dict.clear(self)
+        self._lower_keys.clear()
 
     def update(  # type: ignore[override]
         self,
@@ -108,18 +146,12 @@ class Headers(dict):  # type: ignore[type-arg]
             key = spellings.setdefault(key.lower(), key)
             iseq.setdefault(key, []).extend(self._normvalue(v))
         dict.update(self, iseq)
+        self._lower_keys.update(spellings)
 
     def _normkey(self, key: str | bytes) -> bytes:
         """Normalize key to bytes, matching the case of an existing key if any."""
         key = self._tobytes(key)
-        if dict.__contains__(self, key):
-            return key
-        lower_key = key.lower()
-        existing_key: bytes
-        for existing_key in dict.keys(self):
-            if existing_key.lower() == lower_key:
-                return existing_key
-        return key
+        return self._lower_keys.get(key.lower(), key)
 
     def normkey(self, key: str | bytes) -> bytes:  # pragma: no cover
         warnings.warn(
