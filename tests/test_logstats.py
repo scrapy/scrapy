@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -94,3 +94,33 @@ def test_stats_calculation_no_elapsed_time(
     logstats.spider_closed(crawler.spider, "test reason")
     assert stats.get_value("responses_per_minute") is None
     assert stats.get_value("items_per_minute") is None
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "responses_per_minute", "items_per_minute"),
+    [
+        (timedelta(hours=25), 2.4, 1.2),
+        (timedelta(days=1), 2.5, 1.25),
+        (timedelta(seconds=0.5), 432000.0, 216000.0),
+    ],
+)
+def test_stats_calculations_elapsed_time(
+    crawler: Crawler,
+    stats: StatsCollector,
+    elapsed: timedelta,
+    responses_per_minute: float,
+    items_per_minute: float,
+) -> None:
+    """The stat values should be based on the whole elapsed time, including
+    days and fractions of a second.
+    """
+    logstats = build_from_crawler(LogStats, crawler)
+    stats.set_value("response_received_count", 3600)
+    stats.set_value("item_scraped_count", 1800)
+    start_time = datetime.fromtimestamp(1655100172).astimezone(UTC)
+    stats.set_value("start_time", start_time)
+    stats.set_value("finish_time", start_time + elapsed)
+    assert crawler.spider
+    logstats.spider_closed(crawler.spider, "test reason")
+    assert stats.get_value("responses_per_minute") == responses_per_minute
+    assert stats.get_value("items_per_minute") == items_per_minute
