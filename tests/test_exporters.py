@@ -175,6 +175,36 @@ class TestBaseItemExporter(ABC):
             "age": "24",
         }
 
+    @pytest.mark.parametrize(
+        ("missing_field", "export_empty_fields", "expected"),
+        [
+            ("age", False, {"name": "Nested\xa3"}),
+            ("age", True, {"name": "Nested\xa3", "age": None}),
+            ("name", False, {"age": "24"}),
+            ("name", True, {"name": None, "age": "24"}),
+        ],
+    )
+    def test_nested_item_empty_fields(
+        self,
+        missing_field: str,
+        export_empty_fields: bool,
+        expected: dict[str, Any],
+    ) -> None:
+        nested = self.custom_field_item_class(name="Nested\xa3", age="22")
+        del ItemAdapter(nested)[missing_field]
+        a = ItemAdapter(self.item_class(name="Top", age=nested))
+        ie = self._get_exporter(export_empty_fields=export_empty_fields)
+        assert ie.serialize_field(a.get_field_meta("age"), "age", a["age"]) == expected
+
+    def test_nested_item_list_export_empty_fields(self) -> None:
+        nested = self.custom_field_item_class(name="Nested\xa3", age="22")
+        del ItemAdapter(nested)["age"]
+        a = ItemAdapter(self.item_class(name="Top", age=[nested]))
+        ie = self._get_exporter(export_empty_fields=True)
+        assert ie.serialize_field(a.get_field_meta("age"), "age", a["age"]) == [
+            {"name": "Nested\xa3", "age": None}
+        ]
+
 
 class TestPythonItemExporter(TestBaseItemExporter):
     def _get_exporter(self, **kwargs: Any) -> PythonItemExporter:
@@ -197,6 +227,17 @@ class TestPythonItemExporter(TestBaseItemExporter):
         }
         assert isinstance(exported["age"], dict)
         assert isinstance(exported["age"]["age"], dict)
+
+    def test_nested_item_export_empty_fields(self) -> None:
+        nested = self.item_class(name="Joseph", age="22")
+        del ItemAdapter(nested)["age"]
+        outer = self.item_class(name="Jesus", age=nested)
+        del ItemAdapter(outer)["name"]
+        ie = self._get_exporter(export_empty_fields=True)
+        assert ie.export_item(outer) == {
+            "name": None,
+            "age": {"name": "Joseph", "age": None},
+        }
 
     def test_export_list(self):
         i1 = self.item_class(name="Joseph", age="22")

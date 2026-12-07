@@ -87,16 +87,22 @@ class BaseItemExporter(ABC):
             return value
         if is_item(value):
             adapter = ItemAdapter(value)
-            field_names = (
-                adapter.field_names()
-                if self.export_empty_fields
-                else self._get_populated_field_names(adapter)
-            )
+            if self.export_empty_fields:
+                return {
+                    name: (
+                        self.serialize_field(
+                            adapter.get_field_meta(name), name, adapter[name]
+                        )
+                        if name in adapter
+                        else None
+                    )
+                    for name in adapter.field_names()
+                }
             return {
                 name: self.serialize_field(
                     adapter.get_field_meta(name), name, adapter[name]
                 )
-                for name in field_names
+                for name in self._get_populated_field_names(adapter)
             }
         if is_listlike(value):
             return [self._serialize_value(v) for v in value]
