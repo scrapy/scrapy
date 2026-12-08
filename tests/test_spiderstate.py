@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -54,6 +55,28 @@ async def test_store_load(tmp_path: Path) -> None:
     assert hasattr(spider2, "state")
     assert spider2.state == {"one": 1, "dt": dt}
     await ss2._spider_closed(spider2)
+
+
+@coroutine_test
+async def test_failed_save_keeps_previous_state(tmp_path: Path) -> None:
+    jobdir = str(tmp_path)
+    crawler = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss = build_from_crawler(SpiderState, crawler)
+    spider = Spider(name="default")
+    await ss._spider_opened(spider)
+    spider.state["page"] = 1
+    await ss._spider_closed(spider)
+
+    spider.state["lock"] = Lock()
+    with pytest.raises(TypeError):
+        await ss._spider_closed(spider)
+
+    spider2 = Spider(name="default")
+    crawler2 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss2 = build_from_crawler(SpiderState, crawler2)
+    await ss2._spider_opened(spider2)
+    assert spider2.state == {"page": 1}
+    assert [p.name for p in tmp_path.iterdir()] == ["spider.state"]
 
 
 @coroutine_test

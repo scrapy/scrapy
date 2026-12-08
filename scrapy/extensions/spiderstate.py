@@ -40,9 +40,14 @@ class SpiderState:
             spider.state = {}
 
     def _persist_state(self, spider: Spider) -> None:
-        with Path(self.statefn).open("wb") as f:
-            assert hasattr(spider, "state")
-            pickle.dump(spider.state, f, protocol=4)
+        assert hasattr(spider, "state")
+        # Serialize before touching the file, and swap the new file in only
+        # once it is fully written, so that a failure keeps the previous state.
+        data = pickle.dumps(spider.state, protocol=4)
+        path = Path(self.statefn)
+        tmp = path.with_name(f"{path.name}.tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
 
     async def _spider_opened(self, spider: Spider) -> None:
         self._load_state(spider)
