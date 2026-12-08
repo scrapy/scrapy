@@ -9,6 +9,8 @@ from pathlib import Path
 from shutil import copytree
 from stat import S_IWRITE as ANYONE_WRITE_PERMISSION
 
+import pytest
+
 import scrapy
 from scrapy.commands.startproject import IGNORE
 from scrapy.utils.test import get_testenv
@@ -76,6 +78,18 @@ class TestStartprojectCommand:
 
         assert call("startproject", project_name, cwd=tmp_path) == 0
         self._assert_files_exist(project_path, project_name)
+
+    @pytest.mark.parametrize("project_name", ["class", "None", "async"])
+    def test_startproject_keyword(self, tmp_path: Path, project_name: str) -> None:
+        ret, out, _ = proc("startproject", project_name, cwd=tmp_path)
+        assert ret == 1
+        assert f"Error: Project name {project_name!r} is a Python keyword" in out
+        assert not (tmp_path / project_name).exists()
+
+    @pytest.mark.parametrize("project_name", ["match", "_"])
+    def test_startproject_soft_keyword(self, tmp_path: Path, project_name: str) -> None:
+        assert call("startproject", project_name, cwd=tmp_path) == 0
+        self._assert_files_exist(tmp_path / project_name, project_name)
 
 
 def get_permissions_dict(
