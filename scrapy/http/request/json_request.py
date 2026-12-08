@@ -63,7 +63,12 @@ class JsonRequest(Request):
                 "Both body and data passed. data will be ignored", stacklevel=2
             )
         elif not body_passed and data_passed:
-            kwargs["body"] = self._dumps(data)
+            # Let __init__ serialize the replacement data with the dumps_kwargs
+            # the new request will carry, instead of re-dumping it here with
+            # the original request's options (which is what made replace()
+            # ignore replacement dumps_kwargs, #8493).
+            kwargs["body"] = None
+            kwargs["data"] = data
 
         return super().replace(*args, cls=cls, **kwargs)
 
