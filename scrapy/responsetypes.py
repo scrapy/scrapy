@@ -6,20 +6,11 @@ based on different criteria.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
-from warnings import warn
 
-from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.http import Response
 from scrapy.utils.misc import load_object
 from scrapy.utils.python import _binary_is_text, to_bytes, to_unicode
 from scrapy.utils.response import _MIME_TYPES
-
-warn(
-    "scrapy.responsetypes is deprecated, use "
-    "scrapy.utils.response.get_response_class instead",
-    ScrapyDeprecationWarning,
-    stacklevel=2,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

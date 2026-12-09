@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import inspect
 import operator
 import sys
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -193,11 +194,14 @@ def test_get_func_args():
     if sys.version_info >= (3, 13):
         assert get_func_args(operator.itemgetter(2), stripself=True) == ["obj"]
     else:
-        # The interpreter returns a wrong signature
-        assert get_func_args(operator.itemgetter(2), stripself=True) == [
-            "args",
-            "kwargs",
-        ]
+        try:
+            inspect.signature(operator.itemgetter(2))
+        except ValueError:
+            expected = []
+        else:
+            # The interpreter returns a wrong signature
+            expected = ["args", "kwargs"]
+        assert get_func_args(operator.itemgetter(2), stripself=True) == expected
 
     # inspect.signature() fails for these
     assert get_func_args(type) == []

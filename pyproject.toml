@@ -323,9 +323,7 @@ filterwarnings = [
     # Envs with pinned old dependencies opt out of this, see tox.ini.
     "error",
     "ignore::DeprecationWarning:twisted.web.static",
-    # These deprecated APIs are exercised by tests, but Scrapy must not use them.
-    "ignore:scrapy.responsetypes is deprecated::tests\\..*",
-    "error:scrapy.responsetypes is deprecated::scrapy\\..*",
+    # This deprecated API is exercised by tests, but Scrapy must not use it.
     "ignore:scrapy.utils.response.get_base_url is deprecated::tests\\..*",
     "error:scrapy.utils.response.get_base_url is deprecated::scrapy\\..*",
     # Twisted leaves the listening socket open after a failed bind
