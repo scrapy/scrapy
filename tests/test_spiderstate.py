@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -56,6 +57,40 @@ async def test_store_load(tmp_path: Path) -> None:
     await ss2._spider_closed(spider2)
 
 
+@pytest.mark.parametrize("existing_state", [False, True])
+@coroutine_test
+async def test_failed_state_save(tmp_path: Path, existing_state: bool) -> None:
+    crawler = get_crawler(Spider, {"JOBDIR": str(tmp_path)})
+    ss = build_from_crawler(SpiderState, crawler)
+    spider = Spider(name="default")
+
+    await ss._spider_opened(spider)
+
+    if existing_state:
+        spider.state["last_page"] = 250
+        await ss._spider_closed(spider)
+
+    spider.state["last_page"] = 500
+    spider.state["lock"] = Lock()
+
+    with pytest.raises(TypeError, match="cannot pickle"):
+        await ss._spider_closed(spider)
+
+    assert (tmp_path / "spider.state").exists() == existing_state
+    assert not (tmp_path / "spider.state.tmp").exists()
+
+    resumed = Spider(name="default")
+    await ss._spider_opened(resumed)
+
+    assert resumed.state == ({"last_page": 250} if existing_state else {})
+
+    resumed.state["last_page"] = 500
+    await ss._spider_closed(resumed)
+    await ss._spider_opened(spider)
+
+    assert spider.state == {"last_page": 500}
+
+
 @coroutine_test
 async def test_spider_state_loaded_signal_fires(tmp_path: Path) -> None:
     crawler = get_crawler(Spider, {"JOBDIR": str(tmp_path)})
@@ -93,3 +128,34 @@ async def test_spider_state_saving_signal_fires(tmp_path: Path) -> None:
     await ss._spider_closed(spider)
 
     assert saving_calls == [{"key": "value"}]
+
+
+@coroutine_test
+async def test_failed_state_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crawler = get_crawler(Spider, {"JOBDIR": str(tmp_path)})
+    ss = build_from_crawler(SpiderState, crawler)
+    spider = Spider(name="default")
+
+    await ss._spider_opened(spider)
+    spider.state["last_page"] = 250
+    await ss._spider_closed(spider)
+
+    def fail_replace(_path: Path, _target: Path) -> Path:
+        raise OSError("Cannot replace state file")
+
+    spider.state["last_page"] = 500
+
+    with monkeypatch.context() as m:
+        m.setattr(type(tmp_path), "replace", fail_replace)
+
+        with pytest.raises(OSError, match="Cannot replace state file"):
+            await ss._spider_closed(spider)
+
+    assert not (tmp_path / "spider.state.tmp").exists()
+
+    resumed = Spider(name="default")
+    await ss._spider_opened(resumed)
+
+    assert resumed.state == {"last_page": 250}

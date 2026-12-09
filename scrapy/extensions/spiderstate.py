@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pickle
 import warnings
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
@@ -40,9 +41,17 @@ class SpiderState:
             spider.state = {}
 
     def _persist_state(self, spider: Spider) -> None:
-        with Path(self.statefn).open("wb") as f:
-            assert hasattr(spider, "state")
-            pickle.dump(spider.state, f, protocol=4)
+        assert hasattr(spider, "state")
+        path = Path(self.statefn)
+        tmp = path.with_name("spider.state.tmp")
+        try:
+            with tmp.open("wb") as f:
+                pickle.dump(spider.state, f, protocol=4)
+            tmp.replace(path)
+        except BaseException:
+            with suppress(OSError):
+                tmp.unlink()
+            raise
 
     async def _spider_opened(self, spider: Spider) -> None:
         self._load_state(spider)
