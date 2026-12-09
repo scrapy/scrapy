@@ -12,11 +12,12 @@ from scrapy.commands import ScrapyCommand
 from scrapy.commands.edit import _edit_file
 from scrapy.exceptions import UsageError
 from scrapy.spiderloader import get_spider_loader
-from scrapy.utils.template import render_templatefile, string_camelcase
+from scrapy.utils._template import render_templatefile, string_camelcase
 
 if TYPE_CHECKING:
     import argparse
     import os
+    from collections.abc import Iterable
 
 
 def sanitize_module_name(module_name: str) -> str:
@@ -32,10 +33,7 @@ def sanitize_module_name(module_name: str) -> str:
 
 def extract_domain(url: str) -> str:
     """Extract domain name from URL string"""
-    o = urlparse(url)
-    if o.scheme == "" and o.netloc == "":
-        o = urlparse("//" + url.lstrip("/"))
-    return o.netloc
+    return urlparse(url).netloc
 
 
 def verify_url_scheme(url: str) -> str:
@@ -55,6 +53,11 @@ class Command(ScrapyCommand):
 
     def short_desc(self) -> str:
         return "Generate new spider using pre-defined templates"
+
+    def complete_option(self, dest: str) -> Iterable[str]:
+        if dest in {"dump", "template"}:
+            return self._template_names()
+        return super().complete_option(dest)
 
     def add_options(self, parser: argparse.ArgumentParser) -> None:
         super().add_options(parser)
@@ -84,7 +87,7 @@ class Command(ScrapyCommand):
             "--template",
             dest="template",
             default="basic",
-            help="Uses a custom template.",
+            help="Uses a custom template, given by name or by path to a .tmpl file.",
         )
         parser.add_argument(
             "--force",
@@ -174,23 +177,27 @@ class Command(ScrapyCommand):
         return Path(spider_file)
 
     def _find_template(self, template: str) -> Path | None:
-        template_file = Path(self.templates_dir, f"{template}.tmpl")
-        if template_file.exists():
-            return template_file
+        filename = template if template.endswith(".tmpl") else f"{template}.tmpl"
+        for template_file in (Path(filename), Path(self.templates_dir, filename)):
+            if template_file.exists():
+                return template_file
         print(
             f"Unable to find template: {template}\n",
             'Use "scrapy genspider --list" to see all available templates.',
         )
         return None
 
+    def _template_names(self) -> list[str]:
+        return [
+            file.stem
+            for file in sorted(Path(self.templates_dir).iterdir())
+            if file.suffix == ".tmpl"
+        ]
+
     def _list_templates(self) -> None:
         print(
             "Available templates:\n",
-            "\n".join(
-                f"  {file.stem}"
-                for file in sorted(Path(self.templates_dir).iterdir())
-                if file.suffix == ".tmpl"
-            ),
+            "\n".join(f"  {name}" for name in self._template_names()),
         )
 
     def _spider_exists(self, name: str) -> bool:

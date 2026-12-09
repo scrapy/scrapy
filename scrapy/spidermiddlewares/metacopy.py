@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from scrapy.downloadermiddlewares.retry import _retry_requests
 from scrapy.spidermiddlewares.base import BaseSpiderMiddleware
 
 if TYPE_CHECKING:
@@ -15,8 +16,7 @@ logger = logging.getLogger(__name__)
 
 class MetaCopyDetectionMiddleware(BaseSpiderMiddleware):
     """Warn when a spider yields a request with internal meta keys that should
-    not be copied from response.meta, or when two requests share the same meta
-    dict object.
+    not be copied from response.meta.
 
     Each warning is emitted at most once per crawl.
     """
@@ -26,6 +26,7 @@ class MetaCopyDetectionMiddleware(BaseSpiderMiddleware):
             "_auth_proxy",
             "_dont_cache",
             "_scheme_proxy",
+            "cache_timestamp",
             "download_latency",
             "redirect_reasons",
             "redirect_times",
@@ -47,7 +48,7 @@ class MetaCopyDetectionMiddleware(BaseSpiderMiddleware):
         if response is None:
             return request
 
-        if not self._warned:
+        if not self._warned and request not in _retry_requests:
             found = self._keys & request.meta.keys()
             if found:
                 spider_name = type(self.crawler.spider).__name__

@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from scrapy import Request, Spider, signals
 from scrapy.exceptions import NotConfigured
+from scrapy.utils.response import _body_size
 
 if TYPE_CHECKING:
-    # typing.Self requires Python 3.11
-    from typing_extensions import Self
-
     from scrapy.core.downloader import Slot
     from scrapy.crawler import Crawler
     from scrapy.http import Response
@@ -43,18 +41,17 @@ class AutoThrottle:
         return cls(crawler)
 
     def _spider_opened(self, spider: Spider) -> None:
-        self.mindelay = self._min_delay(spider)
-        self.maxdelay = self._max_delay(spider)
-        spider.download_delay = self._start_delay(spider)  # type: ignore[attr-defined]
+        self.mindelay = self._min_delay()
+        self.maxdelay = self._max_delay()
+        self.crawler.engine.downloader._delay = self._start_delay()
 
-    def _min_delay(self, spider: Spider) -> float:
-        s = self.crawler.settings
-        return getattr(spider, "download_delay", s.getfloat("DOWNLOAD_DELAY"))
+    def _min_delay(self) -> float:
+        return self.crawler.settings.getfloat("DOWNLOAD_DELAY")
 
-    def _max_delay(self, spider: Spider) -> float:
+    def _max_delay(self) -> float:
         return self.crawler.settings.getfloat("AUTOTHROTTLE_MAX_DELAY")
 
-    def _start_delay(self, spider: Spider) -> float:
+    def _start_delay(self) -> float:
         return max(
             self.mindelay, self.crawler.settings.getfloat("AUTOTHROTTLE_START_DELAY")
         )
@@ -75,7 +72,7 @@ class AutoThrottle:
         self._adjust_delay(slot, latency, response)
         if self.debug:
             diff = slot.delay - olddelay
-            size = len(response.body)
+            size = _body_size(response)
             conc = len(slot.transferring)
             logger.info(
                 "slot: %(slot)s | conc:%(concurrency)2d | "
@@ -98,7 +95,6 @@ class AutoThrottle:
         key: str | None = request.meta.get("download_slot")
         if key is None:
             return None, None
-        assert self.crawler.engine
         return key, self.crawler.engine.downloader.slots.get(key)
 
     def _adjust_delay(self, slot: Slot, latency: float, response: Response) -> None:

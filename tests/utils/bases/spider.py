@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import pytest
-from testfixtures import LogCapture
 
 from scrapy import signals
 from scrapy.crawler import Crawler
@@ -32,7 +32,7 @@ class TestSpiderBase(ABC):
     def test_spider_args(self):
         """``__init__`` method arguments are assigned to spider attributes"""
         spider = self.spider_class("example.com", foo="bar")
-        assert spider.foo == "bar"
+        assert spider.foo == "bar"  # type: ignore[attr-defined]
 
     def test_spider_without_name(self):
         """``__init__`` raises when the name is not provided."""
@@ -58,7 +58,7 @@ class TestSpiderBase(ABC):
             mock_init.assert_called_once_with("example.com", foo="bar")
 
     def test_closed_signal_call(self):
-        class TestSpider(self.spider_class):
+        class TestSpider(self.spider_class):  # type: ignore[name-defined,misc]
             closed_called = False
 
             def closed(self, reason):
@@ -92,7 +92,7 @@ class TestSpiderBase(ABC):
             **get_reactor_settings(),
         }
 
-        class TestSpider(self.spider_class):
+        class TestSpider(self.spider_class):  # type: ignore[name-defined,misc]
             name = "test"
             custom_settings = spider_settings
 
@@ -109,15 +109,15 @@ class TestSpiderBase(ABC):
         yield crawler.crawl()
         assert crawler.settings.get("TEST1") == "spider_instance"
 
-    def test_logger(self):
+    def test_logger(self, caplog: pytest.LogCaptureFixture) -> None:
         spider = self.spider_class("example.com")
-        with LogCapture() as lc:
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
             spider.logger.info("test log msg")
-        lc.check(("example.com", "INFO", "test log msg"))
+        assert caplog.record_tuples == [("example.com", logging.INFO, "test log msg")]
 
-        record = lc.records[0]
-        assert "spider" in record.__dict__
-        assert record.spider is spider
+        record = caplog.records[0]
+        assert getattr(record, "spider", None) is spider
 
     def test_log(self):
         spider = self.spider_class("example.com")
@@ -127,5 +127,5 @@ class TestSpiderBase(ABC):
                 ScrapyDeprecationWarning, match=r"Spider.log\(\) is deprecated"
             ),
         ):
-            spider.log("test log msg", "INFO")
+            spider.log("test log msg", "INFO")  # type: ignore[arg-type]
         mock_logger.log.assert_called_once_with("INFO", "test log msg")

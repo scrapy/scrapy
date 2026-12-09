@@ -15,10 +15,8 @@ from scrapy.utils.python import _binary_is_text, to_bytes, to_unicode
 from scrapy.utils.response import _MIME_TYPES
 
 warn(
-    (
-        "scrapy.responsetypes is deprecated, use "
-        "scrapy.utils.response.get_response_class instead"
-    ),
+    "scrapy.responsetypes is deprecated, use "
+    "scrapy.utils.response.get_response_class instead",
     ScrapyDeprecationWarning,
     stacklevel=2,
 )

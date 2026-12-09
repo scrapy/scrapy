@@ -1,0 +1,130 @@
+---
+name: codspeed
+
+on:
+    push:
+        branches:
+            - master
+    pull_request:
+        types: [opened, synchronize, reopened, closed]
+        paths:
+            - scrapy/**
+            - tests/benchmarks/**
+            - .github/workflows/codspeed.yml
+            - tox.ini
+    workflow_dispatch:
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+    cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+    benchmark:
+        if: github.event.action != 'closed'
+        runs-on: ubuntu-latest
+        timeout-minutes: 25
+        env:
+            # Make uv use the interpreter that actions/setup-python installed
+            # instead of downloading one of its own.
+            UV_PYTHON_PREFERENCE: only-system
+        permissions:
+            contents: read
+            id-token: write  # OIDC authentication with CodSpeed
+
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                persist-credentials: false
+
+            - name: Set up Python 3.15
+              uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+              with:
+                  python-version: '3.15'
+
+            - name: Set up uv
+              uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  cache-dependency-glob: |
+                      pyproject.toml
+                      tox.ini
+
+            - name: Install dependencies
+              # tox must stay on PATH for the CodSpeed action to invoke it.
+              run: |
+                  uv tool install --with tox-uv tox
+                  tox -n -e benchmark
+            - name: Run benchmarks
+              uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+              with:
+                  mode: simulation
+                  run: tox -e benchmark
+
+    walltime-changes:
+        # Walltime benchmarks run on CodSpeed's dedicated, minutes-limited
+        # macro runner, so pull requests only run them when they change what
+        # those benchmarks measure.
+        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            pull-requests: read
+        outputs:
+            changed: ${{ steps.check.outputs.changed }}
+        steps:
+            - id: check
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
+                  REPO: ${{ github.repository }}
+              run: |
+                  if gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename' \
+                      | grep -qxE 'scrapy/downloadermiddlewares/httpcompression\.py|scrapy/utils/_compression\.py|tests/benchmarks/(__init__|conftest|test_httpcompression)\.py|\.github/workflows/codspeed\.yml|tox\.ini'
+                  then
+                      echo changed=true >> "$GITHUB_OUTPUT"
+                  fi
+
+    benchmark-walltime:
+        # Only benchmarks marked "walltime", ones where a real concurrency win
+        # cannot be shown by instruction counting, run here.
+        needs: walltime-changes
+        if: >-
+            !cancelled() && github.event.action != 'closed'
+            && (github.event_name != 'pull_request' || needs.walltime-changes.outputs.changed == 'true')
+        runs-on: codspeed-macro
+        env:
+            UV_PYTHON_PREFERENCE: only-system
+        permissions:
+            contents: read
+            id-token: write  # OIDC authentication with CodSpeed
+
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                persist-credentials: false
+
+            - name: Set up Python 3.15
+              uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+              with:
+                  python-version: '3.15'
+
+            - name: Set up uv
+              uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  cache-dependency-glob: |
+                      pyproject.toml
+                      tox.ini
+
+            - name: Install dependencies
+              run: |
+                  uv tool install --with tox-uv tox
+                  tox -n -e benchmark
+            - name: Run benchmarks
+              uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+              with:
+                  mode: walltime
+                  # Branches with no walltime-marked benchmark would otherwise
+                  # fail the step.
+                  allow-empty: true
+                  run: tox -e benchmark -- tests/benchmarks -m walltime

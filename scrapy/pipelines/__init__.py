@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import warnings
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from twisted.internet.defer import Deferred, DeferredList, FirstError
 
+from scrapy._middleware import MiddlewareManager
 from scrapy.exceptions import ScrapyDeprecationWarning
-from scrapy.middleware import MiddlewareManager
 from scrapy.utils.asyncio import is_asyncio_available
 from scrapy.utils.conf import build_component_list
 from scrapy.utils.defer import _maybeDeferred_coro, deferred_from_coro, ensure_awaitable
@@ -26,6 +26,23 @@ if TYPE_CHECKING:
 
     from scrapy import Spider
     from scrapy.settings import Settings
+
+
+class ItemProcessorProtocol(Protocol):
+    """Protocol for item processor implementations.
+
+    See :setting:`ITEM_PROCESSOR`.
+    """
+
+    async def open_spider_async(self) -> None:
+        """Get the item processor ready to process items."""
+
+    async def process_item_async(self, item: Any) -> Any:
+        """Return the processed *item*, or raise
+        :exc:`~scrapy.exceptions.DropItem` to drop it."""
+
+    async def close_spider_async(self) -> None:
+        """Release any resource that the item processor is using."""
 
 
 class ItemPipelineManager(MiddlewareManager):

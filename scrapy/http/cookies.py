@@ -1,19 +1,16 @@
 from __future__ import annotations
 
+import itertools
 import re
 import time
 from http.cookiejar import Cookie, CookiePolicy, DefaultCookiePolicy
 from http.cookiejar import CookieJar as _CookieJar
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Self, cast
 
 from scrapy.utils.httpobj import urlparse_cached
-from scrapy.utils.python import to_unicode
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
-
-    # typing.Self requires Python 3.11
-    from typing_extensions import Self
 
     from scrapy import Request
     from scrapy.http import Response
@@ -23,6 +20,32 @@ if TYPE_CHECKING:
 # https://github.com/python/cpython/blob/v3.9.0/Lib/http/cookiejar.py#L527
 IPV4_RE = re.compile(r"\.\d+$", re.ASCII)
 
+# Stands in for the creation time of RFC 6265. A counter, unlike a clock,
+# never gives the same value to two cookies.
+_creation_indexes = itertools.count()
+
+
+class _CreationOrderCookieJar(_CookieJar):
+    """Cookie jar that lists cookies in the ``Cookie`` header by descending
+    path length, then by ascending creation time, as :rfc:`6265#section-5.4`
+    requires.
+    """
+
+    def set_cookie(self, cookie: Cookie) -> None:
+        try:
+            # A cookie that replaces another one keeps its creation time.
+            old_cookie = self._cookies[cookie.domain][cookie.path][cookie.name]  # type: ignore[attr-defined]
+        except KeyError:
+            cookie._creation_index = next(_creation_indexes)  # type: ignore[attr-defined]
+        else:
+            cookie._creation_index = getattr(old_cookie, "_creation_index", -1)  # type: ignore[attr-defined]
+        super().set_cookie(cookie)
+
+    def _cookie_attrs(self, cookies: list[Cookie]) -> list[str]:
+        # super() then sorts by path length, and its sort is stable.
+        cookies.sort(key=lambda c: getattr(c, "_creation_index", -1))
+        return super()._cookie_attrs(cookies)  # type: ignore[misc,no-any-return]
+
 
 class CookieJar:
     def __init__(
@@ -31,7 +54,7 @@ class CookieJar:
         check_expired_frequency: int = 10000,
     ):
         self.policy: CookiePolicy = policy or DefaultCookiePolicy()
-        self.jar: _CookieJar = _CookieJar(self.policy)
+        self.jar: _CookieJar = _CreationOrderCookieJar(self.policy)
         self.jar._cookies_lock = _DummyLock()  # type: ignore[attr-defined]
         self.check_expired_frequency: int = check_expired_frequency
         self.processed: int = 0
@@ -54,9 +77,9 @@ class CookieJar:
         if not IPV4_RE.search(req_host):
             hosts = potential_domain_matches(req_host)
             if "." not in req_host:
-                hosts.append(req_host + ".local")
+                hosts += potential_domain_matches(req_host + ".local")
         else:
-            hosts = [req_host]
+            hosts = [req_host, "." + req_host]
 
         cookies = []
         for host in hosts:
@@ -154,14 +177,11 @@ class WrappedRequest:
         return urlparse_cached(self.request).scheme
 
     def is_unverifiable(self) -> bool:
-        """Unverifiable should indicate whether the request is unverifiable, as defined by RFC 2965.
-
-        It defaults to False. An unverifiable request is one whose URL the user did not have the
-        option to approve. For example, if the request is for an image in an
-        HTML document, and the user had no option to approve the automatic
-        fetching of the image, this should be true.
+        """Return ``False``, as Scrapy does not track whether the user had the
+        option to approve the URL of a request, which is what makes a request
+        unverifiable as defined by :rfc:`2965`.
         """
-        return cast("bool", self.request.meta.get("is_unverifiable", False))
+        return False
 
     @property
     def full_url(self) -> str:
@@ -188,13 +208,13 @@ class WrappedRequest:
 
     def get_header(self, name: str, default: str | None = None) -> str | None:
         value = self.request.headers.get(name, default)
-        return to_unicode(value, errors="replace") if value is not None else None
+        return value.decode(errors="replace") if value is not None else None
 
     def header_items(self) -> list[tuple[str, list[str]]]:
         return [
             (
-                to_unicode(k, errors="replace"),
-                [to_unicode(x, errors="replace") for x in v],
+                k.decode(errors="replace"),
+                [x.decode(errors="replace") for x in v],
             )
             for k, v in self.request.headers.items()
         ]
@@ -210,7 +230,5 @@ class WrappedResponse:
     def info(self) -> Self:
         return self
 
-    def get_all(self, name: str, default: Any = None) -> list[str]:
-        return [
-            to_unicode(v, errors="replace") for v in self.response.headers.getlist(name)
-        ]
+    def get_all(self, name: str, default: object = None) -> list[str]:
+        return [v.decode(errors="replace") for v in self.response.headers.getlist(name)]

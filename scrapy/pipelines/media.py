@@ -5,21 +5,21 @@ import functools
 import logging
 import warnings
 from abc import ABC, abstractmethod
-from collections import defaultdict
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypedDict, cast
+from collections import OrderedDict, defaultdict
+from traceback import clear_frames
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeAlias, TypedDict, cast
 
 from twisted.internet.defer import Deferred, DeferredList
 from twisted.python.failure import Failure
 
 from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.http.request import NO_CALLBACK, Request
+from scrapy.utils._datatypes import SequenceExclude
 from scrapy.utils._deps_compat import TWISTED_FAILURE_HAS_STACK
-from scrapy.utils.asyncio import call_later, is_asyncio_available
-from scrapy.utils.datatypes import SequenceExclude
+from scrapy.utils.asyncio import is_asyncio_available
 from scrapy.utils.decorators import _warn_spider_arg
 from scrapy.utils.defer import (
-    _DEFER_DELAY,
-    _defer_sleep_async,
+    _process_pending_io,
     deferred_from_coro,
     ensure_awaitable,
     maybe_deferred_to_future,
@@ -29,10 +29,7 @@ from scrapy.utils.misc import arg_to_iter
 from scrapy.utils.python import global_object_name
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
-    # typing.Self requires Python 3.11
-    from typing_extensions import Self
+    from collections.abc import Awaitable, Callable, Container
 
     from scrapy import Spider
     from scrapy.crawler import Crawler
@@ -55,6 +52,35 @@ FileInfoOrError: TypeAlias = (
 logger = logging.getLogger(__name__)
 
 
+class FileException(Exception):
+    """General media error exception"""
+
+
+class _MediaRequestFiltered(FileException):
+    """Raised internally by media pipelines when a media request is filtered
+    out (e.g. as an offsite request) instead of being downloaded.
+
+    It is a subclass of :exc:`FileException` for backward compatibility, but
+    unlike an actual download error it is logged at the ``DEBUG`` level and
+    without a traceback, since filtering a request is expected behavior rather
+    than an error.
+    """
+
+
+def _media_request_filtered(failure: Failure) -> bool:
+    return isinstance(failure.value, _MediaRequestFiltered)
+
+
+def _warn_deprecated_handle_httpstatus_list() -> None:
+    warnings.warn(
+        "MediaPipeline.handle_httpstatus_list is deprecated, use the "
+        "MEDIA_ALLOW_REDIRECTS setting or the handle_http_codes request meta "
+        "key instead.",
+        category=ScrapyDeprecationWarning,
+        stacklevel=3,
+    )
+
+
 class MediaPipeline(ABC):
     LOG_FAILED_RESULTS: bool = True
 
@@ -62,7 +88,7 @@ class MediaPipeline(ABC):
         def __init__(self, spider: Spider):
             self.spider: Spider = spider
             self.downloading: set[bytes] = set()
-            self.downloaded: dict[bytes, FileInfo | Failure] = {}
+            self.downloaded: OrderedDict[bytes, FileInfo | Failure] = OrderedDict()
             self.waiting: defaultdict[bytes, list[Deferred[FileInfo]]] = defaultdict(
                 list
             )
@@ -81,7 +107,6 @@ class MediaPipeline(ABC):
                 stacklevel=2,
             )
         self.crawler: Crawler = crawler
-        assert crawler.request_fingerprinter
         self._fingerprinter: RequestFingerprinterProtocol = (
             crawler.request_fingerprinter
         )
@@ -93,12 +118,28 @@ class MediaPipeline(ABC):
         self.allow_redirects: bool = settings.getbool(
             resolve("MEDIA_ALLOW_REDIRECTS"), False
         )
-        self._handle_statuses(self.allow_redirects)
+        self._legacy_handle_http_codes: Literal[True] | Container[int] | None = None
+        self._cache_size: int = settings.getint(resolve("MEDIA_CACHE_SIZE"))
 
-    def _handle_statuses(self, allow_redirects: bool) -> None:
-        self.handle_httpstatus_list = None
-        if allow_redirects:
-            self.handle_httpstatus_list = SequenceExclude(range(300, 400))
+    @property
+    def handle_httpstatus_list(self) -> Container[int] | None:
+        _warn_deprecated_handle_httpstatus_list()
+        if self._legacy_handle_http_codes is not None:
+            if self._legacy_handle_http_codes is True:
+                return None
+            return self._legacy_handle_http_codes
+        if not self.allow_redirects:
+            return None
+        redirect_http_codes = self.crawler.settings.getlist("REDIRECT_HTTP_CODES")
+        return SequenceExclude(
+            {*range(300, 400), *(int(code) for code in redirect_http_codes)}
+        )
+
+    @handle_httpstatus_list.setter
+    def handle_httpstatus_list(self, value: Container[int] | None) -> None:
+        _warn_deprecated_handle_httpstatus_list()
+        # A false value has always meant handling every status code.
+        self._legacy_handle_http_codes = value or True
 
     def _key_for_pipe(
         self,
@@ -146,7 +187,7 @@ class MediaPipeline(ABC):
                         (deferred_from_coro(coro) for coro in coros), consumeErrors=True
                     ),
                 )
-        return self.item_completed(results, item, info)
+        return await ensure_awaitable(self.item_completed(results, item, info))
 
     async def _process_request(
         self, request: Request, info: SpiderInfo, item: Any
@@ -159,7 +200,8 @@ class MediaPipeline(ABC):
 
         # Return cached result if request was already seen
         if fp in info.downloaded:
-            await _defer_sleep_async()
+            await _process_pending_io()
+            info.downloaded.move_to_end(fp)
             cached_result = info.downloaded[fp]
             if isinstance(cached_result, Failure):
                 if eb:
@@ -179,7 +221,7 @@ class MediaPipeline(ABC):
 
         # Download request checking media_to_download hook output first
         info.downloading.add(fp)
-        await _defer_sleep_async()
+        await _process_pending_io()
         result: FileInfo | Failure
         try:
             file_info: FileInfo | None = await ensure_awaitable(
@@ -193,26 +235,24 @@ class MediaPipeline(ABC):
                 result = await self._check_media_to_download(request, info, item=item)
         except Exception:
             result = Failure()
-            logger.exception(result)
+            if not _media_request_filtered(result):
+                logger.exception(result)
+        await _process_pending_io()
         self._cache_result_and_execute_waiters(result, fp, info)
         return await maybe_deferred_to_future(wad)  # it must return wad at last
 
     def _modify_media_request(self, request: Request) -> None:
-        if self.handle_httpstatus_list:
-            request.meta["handle_httpstatus_list"] = self.handle_httpstatus_list
-        else:
-            request.meta["handle_httpstatus_all"] = True
+        if self._legacy_handle_http_codes is not None:
+            request.meta.setdefault("handle_http_codes", self._legacy_handle_http_codes)
+        elif not self.allow_redirects:
+            request.meta.setdefault("dont_redirect", True)
 
     async def _check_media_to_download(
         self, request: Request, info: SpiderInfo, item: Any
     ) -> FileInfo:
+        self._modify_media_request(request)
         try:
-            self._modify_media_request(request)
-            assert self.crawler.engine
             response = await self.crawler.engine.download_async(request)
-            return await ensure_awaitable(
-                self.media_downloaded(response, request, info, item=item)
-            )
         except Exception:
             failure = self.media_failed(Failure(), request, info)
             if isinstance(failure, Failure):
@@ -223,46 +263,34 @@ class MediaPipeline(ABC):
                     stacklevel=2,
                 )
                 failure.raiseException()
+        else:
+            return await ensure_awaitable(
+                self.media_downloaded(response, request, info, item=item)
+            )
 
     def _cache_result_and_execute_waiters(
         self, result: FileInfo | Failure, fp: bytes, info: SpiderInfo
     ) -> None:
         if isinstance(result, Failure):
             # minimize cached information for failure
+            exception: BaseException | None = result.value
+            while exception is not None:
+                clear_frames(exception.__traceback__)
+                exception = exception.__context__
             result.cleanFailure()
             result.frames.clear()
             if TWISTED_FAILURE_HAS_STACK:
                 result.stack.clear()
-            # This code fixes a memory leak by avoiding to keep references to
-            # the Request and Response objects on the Media Pipeline cache.
-            #
-            # What happens when the media_downloaded callback raises an
-            # exception, for example a FileException('download-error') when
-            # the Response status code is not 200 OK, is that the original
-            # StopIteration exception (which in turn contains the failed
-            # Response and by extension, the original Request) gets encapsulated
-            # within the FileException context.
-            #
-            # Originally, Scrapy was using twisted.internet.defer.returnValue
-            # inside functions decorated with twisted.internet.defer.inlineCallbacks,
-            # encapsulating the returned Response in a _DefGen_Return exception
-            # instead of a StopIteration.
-            #
-            # To avoid keeping references to the Response and therefore Request
-            # objects on the Media Pipeline cache, we should wipe the context of
-            # the encapsulated exception when it is a StopIteration instance
-            context = getattr(result.value, "__context__", None)
-            if isinstance(context, StopIteration):
-                assert result.value is not None
-                result.value.__context__ = None
 
         info.downloading.remove(fp)
         info.downloaded[fp] = result  # cache result
+        if 0 <= self._cache_size < len(info.downloaded):
+            info.downloaded.popitem(last=False)
         for wad in info.waiting.pop(fp):
             if isinstance(result, Failure):
-                call_later(_DEFER_DELAY, wad.errback, result)
+                wad.errback(result)
             else:
-                call_later(_DEFER_DELAY, wad.callback, result)
+                wad.callback(result)
 
     # Overridable Interface
     @abstractmethod
@@ -304,6 +332,8 @@ class MediaPipeline(ABC):
             for ok, value in results:
                 if not ok:
                     assert isinstance(value, Failure)
+                    if _media_request_filtered(value):
+                        continue
                     logger.error(
                         "%(class)s found errors processing %(item)s",
                         {"class": self.__class__.__name__, "item": item},

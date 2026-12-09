@@ -1,29 +1,34 @@
 from __future__ import annotations
 
+import logging
 import shutil
 from pathlib import Path
 from tempfile import mkdtemp
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from testfixtures import LogCapture
 from w3lib.url import add_or_replace_parameter
 
 from scrapy import Spider, signals
+from scrapy.pipelines.media import FileException
 from scrapy.utils.misc import load_object
 from scrapy.utils.test import get_crawler
-from tests.mockserver.http import MockServer
 from tests.spiders import SimpleSpider
-from tests.utils.decorators import inline_callbacks_test
+from tests.utils.decorators import coroutine_test
 
 if TYPE_CHECKING:
     from scrapy.crawler import Crawler
+    from scrapy.http import Response
+    from tests.mockserver.http import MockServer
 
 
 class MediaDownloadSpider(SimpleSpider):
     name = "mediadownload"
 
-    def _process_url(self, url):
+    media_key: str
+    media_urls_key: str
+
+    def _process_url(self, url: str) -> str:
         return url
 
     def parse(self, response):
@@ -44,17 +49,30 @@ class MediaDownloadSpider(SimpleSpider):
 class BrokenLinksMediaDownloadSpider(MediaDownloadSpider):
     name = "brokenmedia"
 
-    def _process_url(self, url):
+    def _process_url(self, url: str) -> str:
         return url + ".foo"
 
 
 class RedirectedMediaDownloadSpider(MediaDownloadSpider):
     name = "redirectedmedia"
 
-    def _process_url(self, url):
+    def _process_url(self, url: str) -> str:
+        assert self.mockserver
         return add_or_replace_parameter(
             self.mockserver.url("/redirect-to"), "goto", url
         )
+
+
+class CreatedMediaDownloadSpider(MediaDownloadSpider):
+    """Requests media files from a server that creates them on the fly, reports
+    that with an empty 201 response, and points at the created file through the
+    Location header."""
+
+    name = "createdmedia"
+
+    def _process_url(self, url: str) -> str:
+        assert self.mockserver
+        return add_or_replace_parameter(self.mockserver.url("/created"), "goto", url)
 
 
 class TestFileDownloadCrawl:
@@ -67,15 +85,6 @@ class TestFileDownloadCrawl:
         "c2281c83670e31d8aaab7cb642b824db",
         "ed3f6538dc15d4d9179dae57319edc5f",
     }
-
-    @classmethod
-    def setup_class(cls):
-        cls.mockserver = MockServer()
-        cls.mockserver.__enter__()
-
-    @classmethod
-    def teardown_class(cls):
-        cls.mockserver.__exit__(None, None, None)
 
     def setup_method(self):
         # prepare a directory for storing files
@@ -102,7 +111,7 @@ class TestFileDownloadCrawl:
         crawler.signals.connect(self._on_item_scraped, signals.item_scraped)
         return crawler
 
-    def _assert_files_downloaded(self, items, logs):
+    def _assert_files_downloaded(self, items: list[Any], logs: str) -> None:
         assert len(items) == 1
         assert self.media_key in items[0]
 
@@ -125,7 +134,9 @@ class TestFileDownloadCrawl:
             for i in item[self.media_key]:
                 assert (self.tmpmediastore / i["path"]).exists()
 
-    def _assert_files_download_failure(self, crawler, items, code, logs):
+    def _assert_files_download_failure(
+        self, crawler: Crawler, items: list[Any], code: int, logs: str
+    ) -> None:
         # check that the item does NOT have the "images/files" field populated
         assert len(items) == 1
         assert self.media_key in items[0]
@@ -140,66 +151,167 @@ class TestFileDownloadCrawl:
         # check that logs do show the failure on the file downloads
         file_dl_failure = f"File (code: {code}): Error downloading file from"
         assert logs.count(file_dl_failure) == 3
+        assert "File (unknown-error)" not in logs
 
         # check that no files were written to the media store
         assert not list(self.tmpmediastore.iterdir())
 
-    @inline_callbacks_test
-    def test_download_media(self):
+    @coroutine_test
+    async def test_download_media(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ) -> None:
         crawler = self._create_crawler(MediaDownloadSpider)
-        with LogCapture() as log:
-            yield crawler.crawl(
-                self.mockserver.url("/static/files/images/"),
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(
+                mockserver.url("/static/files/images/"),
                 media_key=self.media_key,
                 media_urls_key=self.media_urls_key,
             )
-        self._assert_files_downloaded(self.items, str(log))
+        self._assert_files_downloaded(self.items, caplog.text)
 
-    @inline_callbacks_test
-    def test_download_media_wrong_urls(self):
+    @coroutine_test
+    async def test_download_media_wrong_urls(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ) -> None:
         crawler = self._create_crawler(BrokenLinksMediaDownloadSpider)
-        with LogCapture() as log:
-            yield crawler.crawl(
-                self.mockserver.url("/static/files/images/"),
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(
+                mockserver.url("/static/files/images/"),
                 media_key=self.media_key,
                 media_urls_key=self.media_urls_key,
             )
-        self._assert_files_download_failure(crawler, self.items, 404, str(log))
+        self._assert_files_download_failure(crawler, self.items, 404, caplog.text)
 
-    @inline_callbacks_test
-    def test_download_media_redirected_default_failure(self):
+    @coroutine_test
+    async def test_download_media_failed_response(self, mockserver: MockServer) -> None:
+        class ResponseFileException(FileException):
+            def __init__(self, response: Response):
+                super().__init__(f"download-error ({response.status})")
+                self.response = response
+
+        class ResponsePipeline(load_object(self.pipeline_class)):  # type: ignore[misc]
+            async def media_downloaded(self, response, request, info, *, item=None):
+                try:
+                    return await super().media_downloaded(
+                        response, request, info, item=item
+                    )
+                except FileException as e:
+                    raise ResponseFileException(response) from e
+
+            def item_completed(self, results, item, info):
+                item["download_errors"] = [
+                    value.value.response.status
+                    for ok, value in results
+                    if not ok and value.check(ResponseFileException)
+                ]
+                return super().item_completed(results, item, info)
+
+        settings = {**self.settings, "ITEM_PIPELINES": {ResponsePipeline: 1}}
+        crawler = self._create_crawler(BrokenLinksMediaDownloadSpider, settings)
+        await crawler.crawl_async(
+            mockserver.url("/static/files/images/"),
+            media_key=self.media_key,
+            media_urls_key=self.media_urls_key,
+        )
+        assert len(self.items) == 1
+        assert self.items[0]["download_errors"] == [404, 404, 404]
+
+    @coroutine_test
+    async def test_download_media_redirected_default_failure(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ):
         crawler = self._create_crawler(RedirectedMediaDownloadSpider)
-        with LogCapture() as log:
-            yield crawler.crawl(
-                self.mockserver.url("/static/files/images/"),
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(
+                mockserver.url("/static/files/images/"),
                 media_key=self.media_key,
                 media_urls_key=self.media_urls_key,
-                mockserver=self.mockserver,
+                mockserver=mockserver,
             )
-        self._assert_files_download_failure(crawler, self.items, 302, str(log))
+        self._assert_files_download_failure(crawler, self.items, 302, caplog.text)
 
-    @inline_callbacks_test
-    def test_download_media_redirected_allowed(self):
+    @coroutine_test
+    async def test_download_media_redirected_allowed(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ) -> None:
         settings = {
             **self.settings,
             "MEDIA_ALLOW_REDIRECTS": True,
         }
         crawler = self._create_crawler(RedirectedMediaDownloadSpider, settings)
-        with LogCapture() as log:
-            yield crawler.crawl(
-                self.mockserver.url("/static/files/images/"),
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(
+                mockserver.url("/static/files/images/"),
                 media_key=self.media_key,
                 media_urls_key=self.media_urls_key,
-                mockserver=self.mockserver,
+                mockserver=mockserver,
             )
-        self._assert_files_downloaded(self.items, str(log))
+        self._assert_files_downloaded(self.items, caplog.text)
         assert crawler.stats.get_value("downloader/response_status_count/302") == 3
 
-    @inline_callbacks_test
-    def test_download_media_file_path_error(self):
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {},
+            # Following the Location header of a 201 response requires both
+            # settings.
+            {"REDIRECT_HTTP_CODES": [201, 301, 302, 303, 307, 308]},
+            {"MEDIA_ALLOW_REDIRECTS": True},
+        ],
+    )
+    @coroutine_test
+    async def test_download_media_created_default_failure(
+        self,
+        settings: dict[str, Any],
+        caplog: pytest.LogCaptureFixture,
+        mockserver: MockServer,
+    ) -> None:
+        crawler = self._create_crawler(
+            CreatedMediaDownloadSpider, {**self.settings, **settings}
+        )
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(
+                mockserver.url("/static/files/images/"),
+                media_key=self.media_key,
+                media_urls_key=self.media_urls_key,
+                mockserver=mockserver,
+            )
+        assert len(self.items) == 1
+        assert not self.items[0][self.media_key]
+        assert crawler.stats
+        assert crawler.stats.get_value("downloader/response_status_count/201") == 3
+        assert caplog.text.count("File (empty-content): Empty file from") == 3
+        assert not list(self.tmpmediastore.iterdir())
+
+    @coroutine_test
+    async def test_download_media_created_allowed(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ) -> None:
+        settings = {
+            **self.settings,
+            "REDIRECT_HTTP_CODES": [201, 301, 302, 303, 307, 308],
+            "MEDIA_ALLOW_REDIRECTS": True,
+        }
+        crawler = self._create_crawler(CreatedMediaDownloadSpider, settings)
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(
+                mockserver.url("/static/files/images/"),
+                media_key=self.media_key,
+                media_urls_key=self.media_urls_key,
+                mockserver=mockserver,
+            )
+        self._assert_files_downloaded(self.items, caplog.text)
+        assert crawler.stats
+        assert crawler.stats.get_value("downloader/response_status_count/201") == 3
+        assert caplog.text.count("Redirecting (201)") == 3
+
+    @coroutine_test
+    async def test_download_media_file_path_error(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ) -> None:
         cls = load_object(self.pipeline_class)
 
-        class ExceptionRaisingMediaPipeline(cls):
+        class ExceptionRaisingMediaPipeline(cls):  # type: ignore[misc,valid-type]
             def file_path(self, request, response=None, info=None, *, item=None):
                 return 1 / 0
 
@@ -208,14 +320,14 @@ class TestFileDownloadCrawl:
             "ITEM_PIPELINES": {ExceptionRaisingMediaPipeline: 1},
         }
         crawler = self._create_crawler(MediaDownloadSpider, settings)
-        with LogCapture() as log:
-            yield crawler.crawl(
-                self.mockserver.url("/static/files/images/"),
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(
+                mockserver.url("/static/files/images/"),
                 media_key=self.media_key,
                 media_urls_key=self.media_urls_key,
-                mockserver=self.mockserver,
+                mockserver=mockserver,
             )
-        assert "ZeroDivisionError" in str(log)
+        assert "ZeroDivisionError" in caplog.text
 
 
 pillow_available: bool

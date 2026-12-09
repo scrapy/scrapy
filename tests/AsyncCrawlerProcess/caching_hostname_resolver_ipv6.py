@@ -8,7 +8,9 @@ class CachingHostnameResolverSpider(scrapy.Spider):
     """
 
     name = "caching_hostname_resolver_spider"
-    start_urls = ["http://[::1]"]
+
+    async def start(self):
+        yield scrapy.Request("http://[::1]")
 
 
 if __name__ == "__main__":

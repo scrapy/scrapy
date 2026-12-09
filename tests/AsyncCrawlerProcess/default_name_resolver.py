@@ -9,7 +9,9 @@ class IPv6Spider(scrapy.Spider):
     """
 
     name = "ipv6_spider"
-    start_urls = ["http://[::1]"]
+
+    async def start(self):
+        yield scrapy.Request("http://[::1]")
 
 
 if __name__ == "__main__":

@@ -4,19 +4,23 @@ import sys
 from argparse import Namespace  # noqa: TC003
 from typing import TYPE_CHECKING, Any
 
-from w3lib.url import is_url
-
-from scrapy.commands import ScrapyCommand
+from scrapy.commands import (
+    ScrapyCommand,
+    _add_curl_option,
+    _is_valid_url_arg,
+    _request_from_curl,
+)
 from scrapy.exceptions import UsageError
 from scrapy.http import Request, Response
-from scrapy.utils.datatypes import SequenceExclude
+from scrapy.utils._datatypes import SequenceExclude
 from scrapy.utils.spider import DefaultSpider, spidercls_for_request
 
 if TYPE_CHECKING:
     from argparse import ArgumentParser
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Iterable
 
     from scrapy import Spider
+    from scrapy.http import Headers
 
 
 class Command(ScrapyCommand):
@@ -32,8 +36,14 @@ class Command(ScrapyCommand):
             " to stdout. You may want to use --nolog to disable logging"
         )
 
+    def complete_option(self, dest: str) -> Iterable[str]:
+        if dest == "spider":
+            return self._spider_names()
+        return super().complete_option(dest)
+
     def add_options(self, parser: ArgumentParser) -> None:
         super().add_options(parser)
+        _add_curl_option(parser)
         parser.add_argument("--spider", dest="spider", help="use this spider")
         parser.add_argument(
             "--headers",
@@ -49,10 +59,9 @@ class Command(ScrapyCommand):
             help="do not handle HTTP 3xx status codes and print response as-is",
         )
 
-    def _print_headers(self, headers: dict[bytes, list[bytes]], prefix: bytes) -> None:
-        for key, values in headers.items():
-            for value in values:
-                self._print_bytes(prefix + b" " + key + b": " + value)
+    def _print_headers(self, headers: Headers, prefix: bytes) -> None:
+        for key, value in headers.raw:
+            self._print_bytes(prefix + b" " + key + b": " + value)
 
     def _print_response(self, response: Response, opts: Namespace) -> None:
         if opts.headers:
@@ -67,20 +76,30 @@ class Command(ScrapyCommand):
         sys.stdout.buffer.write(bytes_ + b"\n")
 
     def run(self, args: list[str], opts: Namespace) -> None:
-        if len(args) != 1 or not is_url(args[0]):
-            raise UsageError
-        request = Request(
-            args[0],
-            callback=self._print_response,
-            cb_kwargs={"opts": opts},
-            dont_filter=True,
-        )
+        if opts.curl:
+            if args:
+                raise UsageError("--curl cannot be combined with a URL argument")
+            request = _request_from_curl(
+                opts.curl,
+                callback=self._print_response,
+                cb_kwargs={"opts": opts},
+                dont_filter=True,
+            )
+        else:
+            assert self.settings is not None
+            if not _is_valid_url_arg(args, self.settings):
+                raise UsageError
+            request = Request(
+                args[0],
+                callback=self._print_response,
+                cb_kwargs={"opts": opts},
+                dont_filter=True,
+            )
         # by default, let the framework handle redirects,
         # i.e. command handles all codes expect 3xx
-        if not opts.no_redirect:
-            request.meta["handle_httpstatus_list"] = SequenceExclude(range(300, 400))
-        else:
-            request.meta["handle_httpstatus_all"] = True
+        request.meta["handle_http_codes"] = (
+            True if opts.no_redirect else SequenceExclude(range(300, 400))
+        )
 
         spidercls: type[Spider] = DefaultSpider
         assert self.crawler_process
@@ -97,3 +116,5 @@ class Command(ScrapyCommand):
 
         self.crawler_process.crawl(spidercls)
         self.crawler_process.start()
+        if self.crawler_process.bootstrap_failed:
+            self.exitcode = 1

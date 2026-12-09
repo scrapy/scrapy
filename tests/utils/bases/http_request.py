@@ -1,11 +1,14 @@
+import contextvars
 import warnings
 from abc import ABC, abstractmethod
 from typing import Any
 
 import pytest
+from twisted.python.failure import Failure
 
-from scrapy.http import Headers, Request
-from scrapy.http.request import NO_CALLBACK
+from scrapy.http import Headers, Request, Response
+from scrapy.http.request import NO_CALLBACK, _in_download_handler
+from scrapy.utils.request import request_to_curl
 
 
 class TestRequestBase(ABC):
@@ -21,19 +24,19 @@ class TestRequestBase(ABC):
     def test_init(self):
         # Request requires url in the __init__ method
         with pytest.raises(TypeError):
-            self.request_class()
+            self.request_class()  # type: ignore[call-arg]
 
         # url argument must be basestring
         with pytest.raises(TypeError):
-            self.request_class(123)
+            self.request_class(123)  # type: ignore[arg-type]
 
         # priority argument must be an integer
         with pytest.raises(TypeError, match="Request priority not an integer"):
-            self.request_class("http://www.example.com", priority="1")
+            self.request_class("http://www.example.com", priority="1")  # type: ignore[arg-type]
 
         r = self.request_class("http://www.example.com")
         assert isinstance(r.url, str)
-        assert r.url == "http://www.example.com"
+        assert r.url == "http://www.example.com/"
         assert r.method == self.default_method
 
         assert isinstance(r.headers, Headers)
@@ -204,14 +207,17 @@ class TestRequestBase(ABC):
     def test_copy(self):
         """Test Request copy"""
 
-        def somecallback():
+        def somecallback(response: Response) -> None:
+            pass
+
+        def someerrback(failure: Failure) -> None:
             pass
 
         r1 = self.request_class(
             "http://www.example.com",
             flags=["f1", "f2"],
             callback=somecallback,
-            errback=somecallback,
+            errback=someerrback,
         )
         r1.meta["foo"] = "bar"
         r1.cb_kwargs["key"] = "value"
@@ -219,7 +225,7 @@ class TestRequestBase(ABC):
 
         # make sure callbaclks are copied
         assert r1.callback is somecallback
-        assert r1.errback is somecallback
+        assert r1.errback is someerrback
         assert r2.callback is r1.callback
         assert r2.errback is r1.errback
 
@@ -250,7 +256,7 @@ class TestRequestBase(ABC):
     def test_copy_inherited_classes(self):
         """Test Request children copies preserve their class"""
 
-        class CustomRequest(self.request_class):
+        class CustomRequest(self.request_class):  # type: ignore[misc,name-defined]
             pass
 
         r1 = CustomRequest("http://www.example.com")
@@ -282,10 +288,33 @@ class TestRequestBase(ABC):
         assert r4.dont_filter is False
 
         # the cls argument allows changing the resulting class
-        custom_request_cls = type("CustomRequest", (self.request_class,), {})
+        custom_request_cls: type[Request] = type(
+            "CustomRequest", (self.request_class,), {}
+        )
         r5 = r1.replace(cls=custom_request_cls)
         assert isinstance(r5, custom_request_cls)
         assert r5.url == r1.url
+
+    def test_id(self):
+        requests = [self.request_class("http://www.example.com") for _ in range(3)]
+        ids = [r.id for r in requests]
+        assert len(set(ids)) == len(ids)
+        assert requests[0].parent_id is None
+        with pytest.raises(AttributeError):
+            requests[0].id = 1  # type: ignore[misc]
+
+    def test_parent_id(self):
+        r = self.request_class("http://www.example.com", parent_id=1)
+        assert r.parent_id == 1
+
+    @pytest.mark.parametrize("method", ["copy", "replace"])
+    def test_copy_lineage(self, method):
+        r1 = self.request_class("http://www.example.com", parent_id=1)
+        r2 = getattr(r1, method)()
+        assert r2.id != r1.id
+        assert r2.parent_id == r1.id
+        r3 = r1.replace(parent_id=None)
+        assert r3.parent_id is None
 
     def test_method_always_str(self):
         r = self.request_class("http://www.example.com", method="POST")
@@ -294,33 +323,36 @@ class TestRequestBase(ABC):
     def test_immutable_attributes(self):
         r = self.request_class("http://example.com")
         with pytest.raises(AttributeError):
-            r.url = "http://example2.com"
+            r.url = "http://example2.com"  # type: ignore[misc]
         with pytest.raises(AttributeError):
-            r.body = "xxx"
+            r.body = "xxx"  # type: ignore[misc,assignment]
 
     def test_callback_and_errback(self):
-        def a_function():
+        def a_callback(response: Response) -> None:
+            pass
+
+        def an_errback(failure: Failure) -> None:
             pass
 
         r1 = self.request_class("http://example.com")
         assert r1.callback is None
         assert r1.errback is None
 
-        r2 = self.request_class("http://example.com", callback=a_function)
-        assert r2.callback is a_function
+        r2 = self.request_class("http://example.com", callback=a_callback)
+        assert r2.callback is a_callback
         assert r2.errback is None
 
-        r3 = self.request_class("http://example.com", errback=a_function)
+        r3 = self.request_class("http://example.com", errback=an_errback)
         assert r3.callback is None
-        assert r3.errback is a_function
+        assert r3.errback is an_errback
 
         r4 = self.request_class(
             url="http://example.com",
-            callback=a_function,
-            errback=a_function,
+            callback=a_callback,
+            errback=an_errback,
         )
-        assert r4.callback is a_function
-        assert r4.errback is a_function
+        assert r4.callback is a_callback
+        assert r4.errback is an_errback
 
         r5 = self.request_class(
             url="http://example.com",
@@ -328,19 +360,55 @@ class TestRequestBase(ABC):
             errback=NO_CALLBACK,
         )
         assert r5.callback is NO_CALLBACK
-        assert r5.errback is NO_CALLBACK
+        assert r5.errback is NO_CALLBACK  # type: ignore[comparison-overlap]
 
     def test_callback_and_errback_type(self):
         with pytest.raises(TypeError):
-            self.request_class("http://example.com", callback="a_function")
+            self.request_class("http://example.com", callback="a_function")  # type: ignore[arg-type]
         with pytest.raises(TypeError):
-            self.request_class("http://example.com", errback="a_function")
+            self.request_class("http://example.com", errback="a_function")  # type: ignore[arg-type]
         with pytest.raises(TypeError):
             self.request_class(
                 url="http://example.com",
-                callback="a_function",
-                errback="a_function",
+                callback="a_function",  # type: ignore[arg-type]
+                errback="a_function",  # type: ignore[arg-type]
             )
+
+    def test_await_needs_active_crawler(self):
+        request = self.request_class("http://example.com")
+        with pytest.raises(RuntimeError, match="can only be awaited"):
+            contextvars.Context().run(request.__await__)
+        assert request.callback is None
+
+    def test_await_rejects_download_handler_scope(self):
+        request = self.request_class("http://example.com")
+        token = _in_download_handler.set(True)
+        try:
+            with pytest.raises(RuntimeError, match="download handler"):
+                request.__await__()
+        finally:
+            _in_download_handler.reset(token)
+
+    def test_await_rejects_callback(self):
+        def a_callback(response: Response) -> None:
+            pass
+
+        request = self.request_class("http://example.com", callback=a_callback)
+        with pytest.raises(ValueError, match="callback or an errback"):
+            request.__await__()
+
+    def test_await_rejects_errback(self):
+        def an_errback(failure: Failure) -> None:
+            pass
+
+        request = self.request_class("http://example.com", errback=an_errback)
+        with pytest.raises(ValueError, match="callback or an errback"):
+            request.__await__()
+
+    def test_await_allows_no_callback(self):
+        request = self.request_class("http://example.com", callback=NO_CALLBACK)
+        with pytest.raises(RuntimeError, match="can only be awaited"):
+            contextvars.Context().run(request.__await__)
 
     def test_setters(self):
         request = self.request_class("http://example.com")
@@ -370,7 +438,7 @@ class TestRequestBase(ABC):
 
         assert request._flags is None
         assert request.flags == []
-        assert request.flags is request.flags
+        assert request.flags is request.flags  # pylint: disable=comparison-with-itself
         assert request._flags == []
         original_flags = request.flags
         request.flags = None
@@ -380,7 +448,7 @@ class TestRequestBase(ABC):
 
         assert request._cookies is None
         assert request.cookies == {}
-        assert request.cookies is request.cookies
+        assert request.cookies is request.cookies  # pylint: disable=comparison-with-itself
         assert request._cookies == {}
         original_cookies = request.cookies
         request.cookies = None
@@ -395,7 +463,7 @@ class TestRequestBase(ABC):
         else:
             assert request._headers is None
             assert request.headers == {}
-        assert request.headers is request.headers
+        assert request.headers is request.headers  # pylint: disable=comparison-with-itself
         assert isinstance(request.headers, Headers)
         assert isinstance(request._headers, Headers)
         original_headers = request.headers
@@ -449,14 +517,18 @@ class TestRequestBase(ABC):
             b"Accept-Language": [b"en-US,en;q=0.9,ru;q=0.8,es;q=0.7"],
             b"Upgrade-Insecure-Requests": [b"1"],
             b"User-Agent": [
-                b"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537."
-                b"36 (KHTML, like Gecko) Ubuntu Chromium/62.0.3202"
-                b".75 Chrome/62.0.3202.75 Safari/537.36"
+                (
+                    b"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537."
+                    b"36 (KHTML, like Gecko) Ubuntu Chromium/62.0.3202"
+                    b".75 Chrome/62.0.3202.75 Safari/537.36"
+                )
             ],
             b"Content-Type": [b"application /x-www-form-urlencoded"],
             b"Accept": [
-                b"text/html,application/xhtml+xml,application/xml;q=0."
-                b"9,image/webp,image/apng,*/*;q=0.8"
+                (
+                    b"text/html,application/xhtml+xml,application/xml;q=0."
+                    b"9,image/webp,image/apng,*/*;q=0.8"
+                )
             ],
             b"Cache-Control": [b"max-age=0"],
             b"Referer": [b"http://httpbin.org/forms/post"],
@@ -488,3 +560,11 @@ class TestRequestBase(ABC):
                 'curl -X PATCH "http://example.org" --foo -z',
                 ignore_unknown_options=False,
             )
+
+    def test_to_curl(self):
+        # Note: more curated tests regarding curl conversion are in
+        # `test_utils_request.py`
+        r = self.request_class(
+            "http://www.example.com/", method="POST", body=b"foo=bar"
+        )
+        assert r.to_curl() == request_to_curl(r)

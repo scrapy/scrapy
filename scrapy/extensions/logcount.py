@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from scrapy import Spider, signals
 from scrapy.utils.log import LogCounterHandler
 
 if TYPE_CHECKING:
-    # typing.Self requires Python 3.11
-    from typing_extensions import Self
-
     from scrapy.crawler import Crawler
 
 
@@ -20,7 +17,7 @@ class LogCount:
     """Install a log handler that counts log messages by level.
 
     The handler installed is :class:`scrapy.utils.log.LogCounterHandler`.
-    The counts are stored in stats as ``log_count/<level>``.
+    The counts are stored in the :stat:`log_count/{level}` stat.
 
     .. versionadded:: 2.14
     """

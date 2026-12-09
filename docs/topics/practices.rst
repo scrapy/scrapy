@@ -23,14 +23,9 @@ you need to run one of those in your script for it to work (helpers described
 below can do it for you).
 
 The first utility you can use to run your spiders is
-:class:`scrapy.crawler.AsyncCrawlerProcess` or
-:class:`scrapy.crawler.CrawlerProcess`. These classes will start a Twisted
-reactor for you, configuring the logging and setting shutdown handlers. These
-classes are the ones used by all Scrapy commands. They have similar
-functionality, differing in their asynchronous API style:
-:class:`~scrapy.crawler.AsyncCrawlerProcess` returns coroutines from its
-asynchronous methods while :class:`~scrapy.crawler.CrawlerProcess` returns
-:class:`~twisted.internet.defer.Deferred` objects.
+:class:`scrapy.crawler.AsyncCrawlerProcess`. This class will start a Twisted
+reactor for you, configuring the logging and setting shutdown handlers. This
+class is the one used by all Scrapy commands that run a crawl.
 
 Here's an example showing how to run a single spider with it.
 
@@ -83,30 +78,26 @@ project as example.
     process.start()  # the script will block here until the crawling is finished
 
 There's another Scrapy utility that provides more control over the crawling
-process: :class:`scrapy.crawler.AsyncCrawlerRunner` or
-:class:`scrapy.crawler.CrawlerRunner`. These classes are thin wrappers
-that encapsulate some simple helpers to run multiple crawlers, but they won't
-start or interfere with existing reactors in any way. Just like
-:class:`scrapy.crawler.AsyncCrawlerProcess` and
-:class:`scrapy.crawler.CrawlerProcess` they differ in their asynchronous API
-style.
+process: :class:`scrapy.crawler.AsyncCrawlerRunner`. This class is a thin
+wrapper that encapsulates some simple helpers to run multiple crawlers, but it
+won't start or interfere with existing reactors in any way.
 
-When using these classes the reactor should be explicitly run after scheduling
+When using this class the reactor should be explicitly run after scheduling
 your spiders. It's recommended that you use
-:class:`~scrapy.crawler.AsyncCrawlerRunner` or
-:class:`~scrapy.crawler.CrawlerRunner` instead of
-:class:`~scrapy.crawler.AsyncCrawlerProcess` or
-:class:`~scrapy.crawler.CrawlerProcess` if your application is already using
-Twisted and you want to run Scrapy in the same reactor.
+:class:`~scrapy.crawler.AsyncCrawlerRunner` instead of
+:class:`~scrapy.crawler.AsyncCrawlerProcess` if your application is already
+using Twisted and you want to run Scrapy in the same reactor.
 
 If you want to stop the reactor or run any other code right after the spider
 finishes you can do that after the task returned from
 :meth:`AsyncCrawlerRunner.crawl() <scrapy.crawler.AsyncCrawlerRunner.crawl>`
-completes (or the Deferred returned from :meth:`CrawlerRunner.crawl()
-<scrapy.crawler.CrawlerRunner.crawl>` fires). In the simplest case you can also
-use :func:`twisted.internet.task.react` to start and stop the reactor, though
-it may be easier to just use :class:`~scrapy.crawler.AsyncCrawlerProcess` or
-:class:`~scrapy.crawler.CrawlerProcess` instead.
+completes. In the simplest case you can also use
+:func:`twisted.internet.task.react` to start and stop the reactor, though
+it may be easier to just use :class:`~scrapy.crawler.AsyncCrawlerProcess`
+instead.
+
+Exceptions that interrupt a crawl reach the code that awaits that task, which
+is where you should handle them.
 
 Here's an example of using :class:`~scrapy.crawler.AsyncCrawlerRunner` together
 with simple reactor management code:
@@ -132,44 +123,13 @@ with simple reactor management code:
         await runner.crawl(MySpider)  # completes when the spider finishes
 
 
-    install_reactor("twisted.internet.asyncioreactor.AsyncioSelectorReactor")
+    install_reactor()
     react(deferred_f_from_coro_f(crawl))
-
-Same example but using :class:`~scrapy.crawler.CrawlerRunner` and a
-different reactor (:class:`~scrapy.crawler.AsyncCrawlerRunner` only works
-with :class:`~twisted.internet.asyncioreactor.AsyncioSelectorReactor`):
-
-.. code-block:: python
-
-    import scrapy
-    from scrapy.crawler import CrawlerRunner
-    from scrapy.utils.log import configure_logging
-    from scrapy.utils.reactor import install_reactor
-    from twisted.internet.task import react
-
-
-    class MySpider(scrapy.Spider):
-        custom_settings = {
-            "TWISTED_REACTOR": "twisted.internet.epollreactor.EPollReactor",
-        }
-        # Your spider definition
-        ...
-
-
-    def crawl(_):
-        configure_logging({"LOG_FORMAT": "%(levelname)s: %(message)s"})
-        runner = CrawlerRunner()
-        d = runner.crawl(MySpider)
-        return d  # this Deferred fires when the spider finishes
-
-
-    install_reactor("twisted.internet.epollreactor.EPollReactor")
-    react(crawl)
 
 .. seealso:: :doc:`twisted:core/howto/reactor-basics`
 
-And here are examples of using these classes with
-:setting:`TWISTED_REACTOR_ENABLED` set to ``False``.
+You can also :ref:`use Scrapy without a reactor <asyncio-without-reactor>`;
+here are examples of doing this from a script.
 
 Simple usage of :class:`~scrapy.crawler.AsyncCrawlerProcess`:
 
@@ -260,9 +220,8 @@ cases, e.g. asynchronous web applications, have additional caveats and
 limitations.
 
 If the application runs its own Twisted reactor, you can use
-:class:`~scrapy.crawler.AsyncCrawlerRunner` or
-:class:`~scrapy.crawler.CrawlerRunner` to run spiders using this reactor, see
-:ref:`run-from-script` for examples.
+:class:`~scrapy.crawler.AsyncCrawlerRunner` to run spiders using this reactor;
+see :ref:`run-from-script` for examples.
 
 If the application doesn't run a Twisted reactor or an asyncio event loop (for
 example, a Django web app deployed with a WSGI server such as uWSGI), you can
@@ -361,6 +320,12 @@ By default, Scrapy runs a single spider per process when you run ``scrapy
 crawl``. However, Scrapy supports running multiple spiders per process using
 the :ref:`internal API <topics-api>`.
 
+Each call to ``crawl()`` creates its own :class:`~scrapy.crawler.Crawler`,
+with its own instances of the downloader and spider middlewares and its own
+resolved :ref:`settings <topics-settings>`, including :ref:`spider settings
+<spider-settings>`. Nothing from one of these is shared with the other
+spiders running in the same process.
+
 Here is an example that runs multiple spiders simultaneously:
 
 .. code-block:: python
@@ -416,7 +381,7 @@ Same example using :class:`~scrapy.crawler.AsyncCrawlerRunner`:
         await runner.join()  # completes when both spiders finish
 
 
-    install_reactor("twisted.internet.asyncioreactor.AsyncioSelectorReactor")
+    install_reactor()
     react(deferred_f_from_coro_f(crawl))
 
 
@@ -450,13 +415,25 @@ finishes before starting the next one:
         await runner.crawl(MySpider2)
 
 
-    install_reactor("twisted.internet.asyncioreactor.AsyncioSelectorReactor")
+    install_reactor()
     react(deferred_f_from_coro_f(crawl))
 
 .. note:: When running multiple spiders in the same process, :ref:`logging
     settings <logging-settings>` and :ref:`reactor settings <reactor-settings>`
     should not have a different value per spider, and :ref:`pre-crawler
     settings <pre-crawler-settings>` cannot be defined per spider.
+
+Every other setting applies to each crawler separately. This includes
+concurrency and politeness settings, such as :setting:`CONCURRENT_REQUESTS`,
+:setting:`CONCURRENT_REQUESTS_PER_DOMAIN` and :setting:`DOWNLOAD_DELAY`, and
+:ref:`AutoThrottle <topics-autothrottle>` also throttles each crawler
+separately. When crawling simultaneously, divide those values by the number of
+crawlers to keep the combined load on your hardware and on target websites
+unchanged.
+
+Because of this, running the same spider several times in the same process
+multiplies those limits instead of increasing crawling capacity. To crawl
+faster, raise :setting:`CONCURRENT_REQUESTS` on a single crawler.
 
 .. seealso:: :ref:`run-from-script`.
 
@@ -513,38 +490,71 @@ run:
 Because :setting:`SPIDER_MODULES` is a list setting, you can include multiple
 modules by separating them with commas.
 
+.. _crawl-bottlenecks:
+
+Identifying crawl bottlenecks
+=============================
+
+The :stat:`request_backout_seconds/concurrency`,
+:stat:`request_backout_seconds/response_max_active_size` and
+:stat:`request_backout_seconds/total` stats show how long request scheduling
+was paused during a crawl, and why.
+
+For example, after a crawl you might see::
+
+    2025-01-01 00:00:00 [scrapy.statscollectors] INFO: Dumping Scrapy stats:
+    {'request_backout_seconds/concurrency': 12.5,
+     'request_backout_seconds/response_max_active_size': 45.2,
+     'request_backout_seconds/total': 57.7,
+     ...}
+
+In this case, the spider spent about 45 seconds paused due to large responses
+in memory. You could:
+
+- Increase :setting:`RESPONSE_MAX_ACTIVE_SIZE` if your machine has enough RAM.
+- Check that your code doesn't hold strong references to
+  :class:`~scrapy.http.Response` objects longer than necessary.
+
 .. _bans:
 
 Avoiding getting banned
 =======================
 
-Some websites implement certain measures to prevent bots from crawling them,
-with varying degrees of sophistication. Getting around those measures can be
-difficult and tricky, and may sometimes require special infrastructure. Please
-consider contacting `commercial support`_ if in doubt.
+Websites tell regular visitors and crawlers apart by how their traffic looks:
+the headers it carries, how fast it arrives, how many requests come from the
+same place. Traffic that stands out can be blocked even when the crawling
+itself would be welcome.
 
-Here are some tips to keep in mind when dealing with these kinds of sites:
+Where the website allows crawling, the most effective thing you can do is make
+yourself known: set :setting:`USER_AGENT` to a value that identifies you and
+lets its owners reach you, so that they can ask you to adjust your crawler
+rather than block it.
 
-* rotate your user agent from a pool of well-known ones from browsers (Google
-  around to get a list of them)
-* disable cookies (see :setting:`COOKIES_ENABLED`) as some sites may use
-  cookies to spot bot behaviour
-* use download delays (2 or higher). See :setting:`DOWNLOAD_DELAY` setting.
-* if possible, use `Common Crawl`_ to fetch pages, instead of hitting the sites
-  directly
-* use a pool of rotating IPs. For example, the free `Tor project`_ or paid
-  services like `ProxyMesh`_. An open source alternative is `scrapoxy`_, a
-  super proxy that you can attach your own proxies to.
-* for HTTPS websites, if blocking appears related to TLS behavior, consider
-  adjusting the :setting:`DOWNLOAD_TLS_MIN_VERSION` and
-  :setting:`DOWNLOAD_TLS_MAX_VERSION` settings, since some websites may respond
-  differently depending on the TLS method used by the client.
-* use a ban avoidance service, such as `Zyte API`_, which provides a `Scrapy
-  plugin <https://github.com/scrapy-plugins/scrapy-zyte-api>`__ and additional
+Where that is not enough, the following make your traffic resemble that of a
+regular visitor:
+
+* rotate your user agent among those of common browsers, so that your requests
+  do not all look alike (search the web for an up-to-date list)
+* disable cookies (see :setting:`COOKIES_ENABLED`), so that a session
+  identifier does not tie all your requests together
+* space out your requests, 2 seconds apart or more, with the
+  :setting:`DOWNLOAD_DELAY` setting, to keep your pace closer to that of a
+  person browsing
+* where possible, read pages from `Common Crawl`_, which sends no traffic to
+  the website at all
+* spread your requests over a pool of IP addresses, so that none of them
+  accounts for your whole crawl. For example, the free `Tor project`_ or paid
+  services like `ProxyMesh`_.
+* match the TLS behavior of a browser: some websites respond differently
+  depending on the TLS version of the client, which you can adjust with the
+  :setting:`DOWNLOAD_TLS_MIN_VERSION` and :setting:`DOWNLOAD_TLS_MAX_VERSION`
+  settings.
+* let a service take care of all of the above, such as `Zyte API`_, which
+  provides a `Scrapy plugin
+  <https://github.com/scrapy-plugins/scrapy-zyte-api>`__ and additional
   features, like `AI web scraping <https://www.zyte.com/ai-web-scraping/>`__
 
-If you are still unable to prevent your bot getting banned, consider contacting
-`commercial support`_.
+If your crawler still gets blocked, consider contacting `commercial support`_.
 
 .. _static-analysis:
 
@@ -554,10 +564,23 @@ Static analysis
 Consider using :doc:`scrapy-lint <scrapy-lint:index>`, a linter for Scrapy
 projects that detects common mistakes and anti-patterns.
 
+.. _connect-live-crawl:
+
+Connecting to live crawls
+=========================
+
+It's useful to be able to connect to live long-running crawls, either to check
+their progress in detail or to investigate problems with them. Scrapy provides
+the following tools for this:
+
+- :ref:`Telnet console <topics-telnetconsole>`: connect to a crawl process with
+  a telnet client and execute Python code inside it.
+- :ref:`Scrapy MCP server <using-mcp-server>`: point a coding agent to a crawl
+  process so that it can execute Python code inside it.
+
 .. _Tor project: https://www.torproject.org/
 .. _commercial support: https://www.scrapy.org/companies
 .. _ProxyMesh: https://proxymesh.com/
 .. _Common Crawl: https://commoncrawl.org/
 .. _testspiders: https://github.com/scrapinghub/testspiders
-.. _scrapoxy: https://scrapoxy.io/
 .. _Zyte API: https://docs.zyte.com/zyte-api/get-started.html

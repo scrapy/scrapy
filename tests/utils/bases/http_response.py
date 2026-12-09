@@ -7,13 +7,14 @@ import pytest
 from w3lib.encoding import resolve_encoding
 
 from scrapy.exceptions import NotSupported
-from scrapy.http import Headers, Request, Response
+from scrapy.http import Headers, Request, Response, TextResponse
 from scrapy.link import Link
-from scrapy.utils._deps_compat import W3LIB_STRIPS_URLS
 from tests import get_testdata
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+
+    from parsel import Selector
 
 
 class TestResponseBase(ABC):
@@ -25,14 +26,14 @@ class TestResponseBase(ABC):
     def test_init(self):
         # Response requires url in the constructor
         with pytest.raises(TypeError):
-            self.response_class()
+            self.response_class()  # type: ignore[call-arg]
         assert isinstance(
             self.response_class("http://example.com/"), self.response_class
         )
         with pytest.raises(TypeError):
-            self.response_class(b"http://example.com")
+            self.response_class(b"http://example.com")  # type: ignore[arg-type]
         with pytest.raises(TypeError):
-            self.response_class(url="http://example.com", body={})
+            self.response_class(url="http://example.com", body={})  # type: ignore[arg-type]
         # body can be str or None
         assert isinstance(
             self.response_class("http://example.com/", body=b""),
@@ -67,12 +68,12 @@ class TestResponseBase(ABC):
 
         r = self.response_class("http://www.example.com", status=301)
         assert r.status == 301
-        r = self.response_class("http://www.example.com", status="301")
+        r = self.response_class("http://www.example.com", status="301")  # type: ignore[arg-type]
         assert r.status == 301
         with pytest.raises(ValueError, match=r"invalid literal for int\(\)"):
-            self.response_class("http://example.com", status="lala200")
+            self.response_class("http://example.com", status="lala200")  # type: ignore[arg-type]
 
-    def test_copy(self):
+    def test_copy(self) -> None:
         """Test Response copy"""
 
         r1 = self.response_class("http://www.example.com", body=b"Some body")
@@ -121,7 +122,7 @@ class TestResponseBase(ABC):
     def test_copy_inherited_classes(self):
         """Test Response children copies preserve their class"""
 
-        class CustomResponse(self.response_class):
+        class CustomResponse(self.response_class):  # type: ignore[misc,name-defined]
             pass
 
         r1 = CustomResponse("http://www.example.com")
@@ -129,7 +130,7 @@ class TestResponseBase(ABC):
 
         assert isinstance(r2, CustomResponse)
 
-    def test_replace(self):
+    def test_replace(self) -> None:
         """Test Response.replace() method"""
         hdrs = Headers({"key": "value"})
         r1 = self.response_class("http://www.example.com")
@@ -146,7 +147,9 @@ class TestResponseBase(ABC):
         assert r4.body == b""
         assert not r4.flags
 
-    def _assert_response_values(self, response, encoding, body):
+    def _assert_response_values(
+        self, response: TextResponse, encoding: str, body: str | bytes
+    ) -> None:
         if isinstance(body, str):
             body_unicode = body
             body_bytes = body.encode(encoding)
@@ -160,15 +163,15 @@ class TestResponseBase(ABC):
         assert response.body == body_bytes
         assert response.text == body_unicode
 
-    def _assert_response_encoding(self, response, encoding):
+    def _assert_response_encoding(self, response: TextResponse, encoding: str) -> None:
         assert response.encoding == resolve_encoding(encoding)
 
     def test_immutable_attributes(self):
         r = self.response_class("http://example.com")
         with pytest.raises(AttributeError):
-            r.url = "http://example2.com"
+            r.url = "http://example2.com"  # type: ignore[misc]
         with pytest.raises(AttributeError):
-            r.body = "xxx"
+            r.body = "xxx"  # type: ignore[misc,assignment]
 
     def test_setter_mutable_lazy_loading(self):
         """Mutable attributes are set internally to None only until they are
@@ -184,7 +187,7 @@ class TestResponseBase(ABC):
 
         assert response._flags is None
         assert response.flags == []
-        assert response.flags is response.flags
+        assert response.flags is response.flags  # pylint: disable=comparison-with-itself
         assert response._flags == []
         original_flags = response.flags
         response.flags = None
@@ -194,7 +197,7 @@ class TestResponseBase(ABC):
 
         assert response._headers is None
         assert response.headers == {}
-        assert response.headers is response.headers
+        assert response.headers is response.headers  # pylint: disable=comparison-with-itself
         assert isinstance(response.headers, Headers)
         assert isinstance(response._headers, Headers)
         original_headers = response.headers
@@ -243,7 +246,7 @@ class TestResponseBase(ABC):
     # Response.follow
 
     def test_follow_url_absolute(self):
-        self._assert_followed_url("http://foo.example.com", "http://foo.example.com")
+        self._assert_followed_url("http://foo.example.com/", "http://foo.example.com/")
 
     def test_follow_url_relative(self):
         self._assert_followed_url("foo", "http://example.com/foo")
@@ -256,26 +259,16 @@ class TestResponseBase(ABC):
     def test_follow_None_url(self):
         r = self.response_class("http://example.com")
         with pytest.raises(ValueError, match="url can't be None"):
-            r.follow(None)
+            r.follow(None)  # type: ignore[arg-type]
 
     def test_follow_None_encoding(self):
         r = self.response_class("http://example.com")
         with pytest.raises(ValueError, match="encoding can't be None"):
             r.follow("foo", encoding=None)
 
-    @pytest.mark.xfail(
-        not W3LIB_STRIPS_URLS,
-        reason="https://github.com/scrapy/w3lib/pull/207",
-        strict=True,
-    )
     def test_follow_whitespace_url(self):
         self._assert_followed_url("foo ", "http://example.com/foo")
 
-    @pytest.mark.xfail(
-        not W3LIB_STRIPS_URLS,
-        reason="https://github.com/scrapy/w3lib/pull/207",
-        strict=True,
-    )
     def test_follow_whitespace_link(self):
         self._assert_followed_url(
             Link("http://example.com/foo "), "http://example.com/foo"
@@ -286,14 +279,64 @@ class TestResponseBase(ABC):
         fol = res.follow("http://example.com/", flags=["cached", "allowed"])
         assert fol.flags == ["cached", "allowed"]
 
+    # Response.follow_redirect
+
+    @pytest.mark.parametrize(
+        ("location", "target_url"),
+        [
+            ("http://foo.example.com/x", "http://foo.example.com/x"),
+            ("/foo", "http://example.com/foo"),
+            ("foo", "http://example.com/dir/foo"),
+            (b"//foo.example.com/x", "http://foo.example.com/x"),
+            (b"/a\xe7\xe3o", "http://example.com/a%E7%E3o"),
+        ],
+    )
+    def test_follow_redirect(self, location, target_url):
+        response = self.response_class(
+            "http://example.com/dir/index", headers={"Location": location}
+        )
+        request = response.follow_redirect()
+        assert request.url == target_url
+        assert request.method == "GET"
+
+    def test_follow_redirect_keeps_fragment(self):
+        response = self.response_class(
+            "http://example.com/index#frag", headers={"Location": "/foo"}
+        )
+        assert response.follow_redirect().url == "http://example.com/foo#frag"
+
+    def test_follow_redirect_no_location(self):
+        response = self.response_class("http://example.com")
+        with pytest.raises(ValueError, match="has no Location header"):
+            response.follow_redirect()
+
+    def test_follow_redirect_kwargs(self):
+        response = self.response_class(
+            "http://example.com/index", headers={"Location": "/foo"}
+        )
+        request = response.follow_redirect(
+            method="HEAD", meta={"foo": "bar"}, flags=["cached"]
+        )
+        assert request.url == "http://example.com/foo"
+        assert request.method == "HEAD"
+        assert request.meta["foo"] == "bar"
+        assert request.flags == ["cached"]
+
+    def test_follow_parent_id(self):
+        assert self.response_class("http://example.com").follow("foo").parent_id is None
+        request = Request("http://example.com")
+        res = self.response_class("http://example.com", request=request)
+        assert res.follow("foo").parent_id == request.id
+        assert [r.parent_id for r in res.follow_all(["foo"])] == [request.id]
+
     # Response.follow_all
 
     def test_follow_all_absolute(self):
         url_list = [
-            "http://example.org",
-            "http://www.example.org",
-            "http://example.com",
-            "http://www.example.com",
+            "http://example.org/",
+            "http://www.example.org/",
+            "http://example.com/",
+            "http://www.example.com/",
         ]
         self._assert_followed_all_urls(url_list, url_list)
 
@@ -325,26 +368,21 @@ class TestResponseBase(ABC):
         r = self.response_class("http://example.com")
         if self.response_class == Response:
             with pytest.raises(TypeError):
-                list(r.follow_all(urls=None))
+                list(r.follow_all(urls=None))  # type: ignore[arg-type]
             with pytest.raises(TypeError):
-                list(r.follow_all(urls=12345))
+                list(r.follow_all(urls=12345))  # type: ignore[arg-type]
             with pytest.raises(ValueError, match="url can't be None"):
-                list(r.follow_all(urls=[None]))
+                list(r.follow_all(urls=[None]))  # type: ignore[list-item]
         else:
             with pytest.raises(
                 ValueError, match="Please supply exactly one of the following arguments"
             ):
-                list(r.follow_all(urls=None))
+                list(r.follow_all(urls=None))  # type: ignore[arg-type]
             with pytest.raises(TypeError):
-                list(r.follow_all(urls=12345))
+                list(r.follow_all(urls=12345))  # type: ignore[arg-type]
             with pytest.raises(ValueError, match="url can't be None"):
-                list(r.follow_all(urls=[None]))
+                list(r.follow_all(urls=[None]))  # type: ignore[list-item]
 
-    @pytest.mark.xfail(
-        not W3LIB_STRIPS_URLS,
-        reason="https://github.com/scrapy/w3lib/pull/207",
-        strict=True,
-    )
     def test_follow_all_whitespace(self):
         relative = ["foo ", "bar ", "foo/bar ", "bar/foo "]
         absolute = [
@@ -355,11 +393,6 @@ class TestResponseBase(ABC):
         ]
         self._assert_followed_all_urls(relative, absolute)
 
-    @pytest.mark.xfail(
-        not W3LIB_STRIPS_URLS,
-        reason="https://github.com/scrapy/w3lib/pull/207",
-        strict=True,
-    )
     def test_follow_all_whitespace_links(self):
         absolute = [
             "http://example.com/foo ",
@@ -384,14 +417,14 @@ class TestResponseBase(ABC):
 
     def _assert_followed_url(
         self,
-        follow_obj: str | Link,
+        follow_obj: str | Link | Selector,
         target_url: str,
         response: Response | None = None,
         encoding: str | None = None,
     ) -> None:
         if response is None:
             response = self._links_response()
-        req = response.follow(follow_obj)
+        req = response.follow(follow_obj)  # type: ignore[arg-type]
         assert req.url == target_url
         if encoding is not None:
             assert req.encoding == encoding

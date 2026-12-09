@@ -21,7 +21,9 @@ hence use coroutine syntax (e.g. ``await``, ``async for``, ``async with``):
 
     .. versionadded:: 2.13
 
--   :class:`~scrapy.Request` callbacks.
+-   :class:`~scrapy.Request` :ref:`callbacks <callbacks>`, which may
+    also be defined as :term:`asynchronous generators <asynchronous
+    generator>`.
 
 -   The :meth:`process_item` method of
     :ref:`item pipelines <topics-item-pipeline>`.
@@ -52,13 +54,79 @@ hence use coroutine syntax (e.g. ``await``, ``async for``, ``async with``):
 
     .. versionadded:: 2.14
 
+-   The following methods of :ref:`item exporters <topics-exporters>`, when the
+    exporter is used by the :ref:`feed exports <topics-feed-exports>`:
+
+    - :meth:`~scrapy.exporters.BaseItemExporter.start_exporting`
+
+    - :meth:`~scrapy.exporters.BaseItemExporter.export_item`
+
+    - :meth:`~scrapy.exporters.BaseItemExporter.finish_exporting`
+
+    .. versionadded:: 2.20.0
+
+-   Methods of :ref:`custom feed storages <topics-feed-storage-custom>` (see
+    :setting:`FEED_STORAGES`):
+
+    - :meth:`~scrapy.extensions.feedexport.FeedStorageProtocol.open`
+
+    - :meth:`~scrapy.extensions.feedexport.FeedStorageProtocol.store`
+
+    .. versionadded:: 2.20.0
+
+-   The following methods of subclasses of
+    :class:`scrapy.pipelines.media.MediaPipeline`:
+
+    - ``media_to_download()``
+
+      .. versionadded:: 2.14
+
+    - ``media_downloaded()``
+
+      .. versionadded:: 2.15
+
+    - ``file_downloaded()``, in subclasses of
+      :class:`scrapy.pipelines.files.FilesPipeline`
+
+      .. versionadded:: 2.15
+
+    - ``item_completed()``
+
+      .. versionadded:: 2.20.0
+
+-   The following methods of :ref:`custom media storages
+    <media-pipeline-custom-storage>`:
+
+    - ``persist_file()``
+
+      .. versionadded:: 2.15
+
+    - ``stat_file()``
+
+      .. versionadded:: 2.20.0
+
+-   The ``open()`` and ``close()`` methods of :ref:`custom schedulers
+    <topics-scheduler>` (see :setting:`SCHEDULER`).
+
+    .. versionadded:: VERSION
+
+-   The ``open()`` and ``close()`` methods of custom dupefilters (see
+    :setting:`DUPEFILTER_CLASS`).
+
+    .. versionadded:: VERSION
+
+Most callables above may also :ref:`await a request <inline-requests>` to send
+it and get its response.
+
+.. versionadded:: 2.20.0
+
 
 .. _coroutine-deferred-apis:
 
 Using Deferred-based APIs
 =========================
 
-In addition to native coroutine APIs Scrapy has some APIs that return a
+In addition to native coroutine APIs, Scrapy has some APIs that return a
 :class:`~twisted.internet.defer.Deferred` object or take a user-supplied
 function that returns a :class:`~twisted.internet.defer.Deferred` object. These
 APIs are also asynchronous but don't yet support native ``async def`` syntax.
@@ -66,21 +134,17 @@ In the future we plan to add support for the ``async def`` syntax to these APIs
 or replace them with other APIs where changing the existing ones isn't
 possible.
 
-These APIs have a coroutine-based implementation and a Deferred-based one:
+These APIs have a coroutine-based implementation and a Deferred-based one, to
+make it easier to write Deferred-based code; the Deferred-based ones will be
+deprecated in a future Scrapy version:
 
--   :class:`scrapy.crawler.Crawler`:
-
-    - :meth:`~scrapy.crawler.Crawler.crawl_async` (coroutine-based) and
-      :meth:`~scrapy.crawler.Crawler.crawl` (Deferred-based): the former
-      may be inconvenient to use in Deferred-based code so both are available,
-      this may change in a future Scrapy version.
+-   :meth:`~scrapy.crawler.Crawler.crawl_async` (coroutine-based) and
+    :meth:`~scrapy.crawler.Crawler.crawl` (Deferred-based)
 
 -   :class:`scrapy.crawler.AsyncCrawlerRunner` and its subclass
     :class:`scrapy.crawler.AsyncCrawlerProcess` (coroutine-based) and
     :class:`scrapy.crawler.CrawlerRunner` and its subclass
-    :class:`scrapy.crawler.CrawlerProcess` (Deferred-based): the former
-    doesn't support non-default reactors and so the latter should be used
-    with those.
+    :class:`scrapy.crawler.CrawlerProcess` (Deferred-based)
 
 The following user-supplied methods can return
 :class:`~twisted.internet.defer.Deferred` objects (the methods that can also
@@ -90,45 +154,10 @@ return coroutines are listed in :ref:`coroutine-support`):
 
     - ``fetch()``
 
--   Custom scheduler implementations (see :setting:`SCHEDULER`):
-
-    - :meth:`~scrapy.core.scheduler.BaseScheduler.open`
-
-    - :meth:`~scrapy.core.scheduler.BaseScheduler.close`
-
--   Custom dupefilters (see :setting:`DUPEFILTER_CLASS`):
-
-    - ``open()``
-
-    - ``close()``
-
--   Custom feed storages (see :setting:`FEED_STORAGES`):
-
-    - ``store()``
-
--   Subclasses of :class:`scrapy.pipelines.media.MediaPipeline`:
-
-    - ``media_to_download()``
-
-    - ``item_completed()``
-
--   Custom storages used by subclasses of
-    :class:`scrapy.pipelines.files.FilesPipeline`:
-
-    - ``persist_file()``
-
-    - ``stat_file()``
-
-In most cases you can use these APIs in code that otherwise uses coroutines, by
+In most cases, you can use these APIs in code that otherwise uses coroutines by
 wrapping a :class:`~twisted.internet.defer.Deferred` object into a
 :class:`~asyncio.Future` object or vice versa. See :ref:`asyncio-await-dfd` for
 more information about this.
-
-For example: a custom scheduler needs to define an ``open()`` method that can
-return a :class:`~twisted.internet.defer.Deferred` object. You can write a
-method that works with Deferreds and returns one directly, or you can write a
-coroutine and convert it into a function that returns a Deferred with
-:func:`~scrapy.utils.defer.deferred_f_from_coro_f`.
 
 
 General usage
@@ -162,18 +191,19 @@ becomes:
 .. code-block:: python
 
     from itemadapter import ItemAdapter
+    from scrapy.utils.defer import deferred_to_future
 
 
     class DbPipeline:
         async def process_item(self, item):
             adapter = ItemAdapter(item)
-            adapter["field"] = await db.get_some_data(adapter["id"])
+            adapter["field"] = await deferred_to_future(db.get_some_data(adapter["id"]))
             return item
 
 Coroutines may be used to call asynchronous code. This includes other
 coroutines, functions that return Deferreds and functions that return
-:term:`awaitable objects <awaitable>` such as :class:`~asyncio.Future`.
-This means you can use many useful Python libraries providing such code:
+:term:`awaitable objects <awaitable>` such as :class:`~asyncio.Future`. This
+means you can use many useful Python libraries that provide such code:
 
 .. skip: next
 .. code-block:: python
@@ -181,8 +211,10 @@ This means you can use many useful Python libraries providing such code:
     class MySpiderDeferred(Spider):
         # ...
         async def parse(self, response):
-            additional_response = await treq.get("https://additional.url")
-            additional_data = await treq.content(additional_response)
+            additional_response = await deferred_to_future(
+                treq.get("https://additional.url")
+            )
+            additional_data = await deferred_to_future(treq.content(additional_response))
             # ... use response and additional_data to yield items and requests
 
 
@@ -194,27 +226,26 @@ This means you can use many useful Python libraries providing such code:
                     additional_data = await additional_response.text()
             # ... use response and additional_data to yield items and requests
 
-.. note:: Many libraries that use coroutines, such as `aio-libs`_, require the
-          :mod:`asyncio` loop and to use them you need to
-          :doc:`enable asyncio support in Scrapy<asyncio>`.
+.. note:: If you want to ``await`` on Deferreds, you need to :ref:`wrap them
+    <asyncio-await-dfd>`.
 
-.. note:: If you want to ``await`` on Deferreds while using the asyncio reactor,
-          you need to :ref:`wrap them<asyncio-await-dfd>`.
+Sometimes you need to call code that is not async-friendly at all, such as a
+third-party client library with no asynchronous support. Calling such code
+directly from a coroutine would block the underlying event loop, preventing
+Scrapy from doing any other work while it runs. To avoid this, you can wrap
+the blocking call with :func:`asyncio.to_thread`, which runs it in a separate
+thread and returns an awaitable with the result (see :ref:`optimize-blocking`
+for an example).
 
 Common use cases for asynchronous code include:
 
 * requesting data from websites, databases and other services (in
-  :meth:`~scrapy.Spider.start`, callbacks, pipelines and
-  middlewares);
+  :meth:`~scrapy.Spider.start`, callbacks, pipelines and middlewares;
+  see :ref:`inline-requests` and the :ref:`screenshot pipeline example
+  <ScreenshotPipeline>`);
 * storing data in databases (in pipelines and middlewares);
 * delaying the spider initialization until some external event (in the
-  :signal:`spider_opened` handler);
-* calling asynchronous Scrapy methods like
-  :meth:`ExecutionEngine.download_async()
-  <scrapy.core.engine.ExecutionEngine.download_async>` (see :ref:`the
-  screenshot pipeline example <ScreenshotPipeline>`).
-
-.. _aio-libs: https://github.com/aio-libs
+  :signal:`spider_opened` handler).
 
 
 .. _inline-requests:
@@ -224,6 +255,9 @@ Inline requests
 
 The spider below shows how to send a request and await its response all from
 within a spider callback:
+
+.. versionadded:: 2.20.0
+    Awaiting a :class:`~scrapy.Request` object.
 
 .. code-block:: python
 
@@ -235,14 +269,27 @@ within a spider callback:
         start_urls = ["https://example.org/product"]
 
         async def parse(self, response, **kwargs):
-            additional_request = Request("https://example.org/price")
-            additional_response = await self.crawler.engine.download_async(
-                additional_request
-            )
+            additional_response = await Request("https://example.org/price")
             yield {
                 "h1": response.css("h1").get(),
                 "price": additional_response.css("#price").get(),
             }
+
+Awaiting a request sends it and returns its response. Only downloader
+middlewares apply.
+
+You may await a request wherever :ref:`coroutine syntax is supported
+<coroutine-support>`, except in :ref:`download handlers
+<topics-download-handlers>` and in code that runs after a closing spider has
+finished its last requests, such as :signal:`spider_closed` handlers.
+
+You may only await a request while its *callback* and *errback* are unset;
+awaiting sets its *callback* to :func:`~scrapy.http.request.NO_CALLBACK`.
+
+For a request that you did not build yourself, and that may already have a
+*callback* or an *errback*, use :meth:`ExecutionEngine.download_async()
+<scrapy.core.engine.ExecutionEngine.download_async>`, which sends the request
+as is.
 
 You can also send multiple requests in parallel:
 
@@ -258,15 +305,10 @@ You can also send multiple requests in parallel:
         start_urls = ["https://example.com/product"]
 
         async def parse(self, response, **kwargs):
-            additional_requests = [
+            responses = await asyncio.gather(
                 Request("https://example.com/price"),
                 Request("https://example.com/color"),
-            ]
-            tasks = []
-            for r in additional_requests:
-                task = self.crawler.engine.download_async(r)
-                tasks.append(task)
-            responses = await asyncio.gather(*tasks)
+            )
             yield {
                 "h1": response.css("h1::text").get(),
                 "price": responses[0].css(".price::text").get(),

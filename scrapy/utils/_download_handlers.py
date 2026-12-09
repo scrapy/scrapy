@@ -20,13 +20,16 @@ from scrapy.exceptions import (
     DownloadConnectionRefusedError,
     DownloadFailedError,
     DownloadTimeoutError,
+    ResponseHeadersTooLargeError,
     StopDownload,
     UnsupportedURLSchemeError,
 )
+from scrapy.http import BodyFileResponse, Headers
 from scrapy.utils.log import logger
 from scrapy.utils.response import get_response_class
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Iterator
     from http.client import HTTPResponse
     from http.cookiejar import Cookie
@@ -35,7 +38,7 @@ if TYPE_CHECKING:
 
     from scrapy import Request
     from scrapy.crawler import Crawler
-    from scrapy.http import Headers, Response
+    from scrapy.http import Response
 
 
 class NullCookieJar(CookieJar):  # pragma: no cover
@@ -62,6 +65,13 @@ def wrap_twisted_exceptions() -> Iterator[None]:
     except DNSLookupError as e:
         raise CannotResolveHostError(str(e)) from e
     except ResponseFailed as e:
+        # Twisted reports parsing errors as the underlying reason of a generic
+        # failure; report the ones we raise ourselves as themselves. Reasons may
+        # be either Failure objects or plain exceptions.
+        for reason in e.reasons:
+            value = reason.value if isinstance(reason, Failure) else reason
+            if isinstance(value, ResponseHeadersTooLargeError):
+                raise value from e
         raise DownloadFailedError(str(e)) from e
     except TxTimeoutError as e:
         raise DownloadTimeoutError(str(e)) from e
@@ -82,11 +92,11 @@ def check_stop_download(
         **kwargs,
     )
     for handler, result in signal_result:
-        if isinstance(result, Failure) and isinstance(result.value, StopDownload):
+        if isinstance(result, StopDownload):
             logger.debug(
                 f"Download stopped for {request} from signal handler {handler.__qualname__}"
             )
-            return result.value
+            return result
 
     return None
 
@@ -101,18 +111,24 @@ def make_response(
     ip_address: IPv4Address | IPv6Address | None = None,
     protocol: str | None = None,
     stop_download: StopDownload | None = None,
+    body_file: str | os.PathLike[str] | None = None,
 ) -> Response:
-    respcls = get_response_class(http_headers=headers, url=url, body=body)
-    response = respcls(
-        url=url,
-        status=status,
-        headers=headers,
-        body=body,
-        flags=flags,
-        certificate=certificate,
-        ip_address=ip_address,
-        protocol=protocol,
-    )
+    kwargs: dict[str, Any] = {
+        "url": url,
+        "status": status,
+        "headers": headers,
+        "flags": flags,
+        "certificate": certificate,
+        "ip_address": ip_address,
+        "protocol": protocol,
+    }
+    response: Response
+    if body_file is not None:
+        assert not body
+        response = BodyFileResponse(**kwargs, body_file=body_file)
+    else:
+        respcls = get_response_class(http_headers=headers, url=url, body=body)
+        response = respcls(**kwargs, body=body)
     if stop_download:
         response.flags.append("download_stopped")
         if stop_download.fail:
@@ -129,11 +145,46 @@ def get_maxsize_msg(size: int, limit: int, request: Request, *, expected: bool) 
     )
 
 
+def get_warnsize(meta: dict[str, Any], default: int) -> int:
+    """Return the download warn size for a request with the given *meta*.
+
+    A request-specific ``download_maxsize`` disables the *default* warn size,
+    since a user who sets a request-specific size limit expects that size.
+    """
+    if "download_warnsize" in meta:
+        warnsize: int = meta["download_warnsize"]
+        return warnsize
+    if "download_maxsize" in meta:
+        return 0
+    return default
+
+
 def get_warnsize_msg(size: int, limit: int, request: Request, *, expected: bool) -> str:
     prefix = "Expected to receive" if expected else "Received"
     return (
         f"{prefix} {size} bytes which is larger than download "
         f"warn size ({limit}) in request {request}."
+    )
+
+
+def get_headers_maxsize_msg(size: int | None, limit: int, url: str) -> str:
+    # size is None when the underlying HTTP client only reports that the limit
+    # was exceeded, and not by how much.
+    prefix = (
+        "Received response headers"
+        if size is None
+        else f"Received {size} bytes of response headers"
+    )
+    return (
+        f"{prefix}, which is larger than the download headers max size "
+        f"({limit}), while requesting {url}."
+    )
+
+
+def get_headers_warnsize_msg(size: int, limit: int, url: str) -> str:
+    return (
+        f"Received {size} bytes of response headers, which is larger than the "
+        f"download headers warn size ({limit}), while requesting {url}."
     )
 
 
@@ -151,3 +202,21 @@ def normalize_bind_address(
     if isinstance(value, str):
         return (value, 0)
     return value
+
+
+def get_proxy_headers(request: Request) -> tuple[tuple[str, str], ...]:
+    """Return the headers to send to the proxy, from the ``proxy_headers``
+    request metadata key, as name-value pairs.
+
+    Pairs are sorted so that handlers that key their connections on them treat
+    header sets that only differ in order as the same set.
+    """
+    proxy_headers = request.meta.get("proxy_headers")
+    if not proxy_headers:
+        return ()
+    return tuple(
+        sorted(
+            (name.decode(errors="replace"), value.decode(errors="replace"))
+            for name, value in Headers(proxy_headers).raw
+        )
+    )

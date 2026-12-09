@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import logging
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from testfixtures import LogCapture
 from twisted.python.failure import Failure
 
 from scrapy.exceptions import DropItem
@@ -9,10 +11,13 @@ from scrapy.http import Request, Response
 from scrapy.item import Field, Item
 from scrapy.logformatter import LogFormatter
 from scrapy.spiders import Spider
+from scrapy.utils.misc import build_from_crawler
 from scrapy.utils.test import get_crawler
-from tests.mockserver.http import MockServer
 from tests.spiders import ItemSpider
-from tests.utils.decorators import inline_callbacks_test
+from tests.utils.decorators import coroutine_test
+
+if TYPE_CHECKING:
+    from tests.mockserver.http import MockServer
 
 
 class CustomItem(Item):
@@ -24,16 +29,16 @@ class CustomItem(Item):
 
 class TestLogFormatter:
     def setup_method(self):
-        self.formatter = LogFormatter()
-        self.spider = Spider("default")
-        self.spider.crawler = get_crawler()
+        crawler = get_crawler()
+        self.formatter = build_from_crawler(LogFormatter, crawler)
+        self.spider = Spider.from_crawler(crawler, "default")
 
     def test_crawled_without_referer(self):
         req = Request("http://www.example.com")
         res = Response("http://www.example.com")
         logkws = self.formatter.crawled(req, res, self.spider)
         logline = logkws["msg"] % logkws["args"]
-        assert logline == "Crawled (200) <GET http://www.example.com> (referer: None)"
+        assert logline == "Crawled (200) <GET http://www.example.com/> (referer: None)"
 
     def test_crawled_with_referer(self):
         req = Request(
@@ -44,7 +49,7 @@ class TestLogFormatter:
         logline = logkws["msg"] % logkws["args"]
         assert (
             logline
-            == "Crawled (200) <GET http://www.example.com> (referer: http://example.com) ['cached']"
+            == "Crawled (200) <GET http://www.example.com/> (referer: http://example.com) ['cached']"
         )
 
     def test_flags_in_request(self):
@@ -54,11 +59,11 @@ class TestLogFormatter:
         logline = logkws["msg"] % logkws["args"]
         assert (
             logline
-            == "Crawled (200) <GET http://www.example.com> ['test', 'flag'] (referer: None)"
+            == "Crawled (200) <GET http://www.example.com/> ['test', 'flag'] (referer: None)"
         )
 
     def test_dropped(self):
-        item = {}
+        item: dict[str, Any] = {}
         exception = Exception("\u2018")
         response = Response("http://www.example.com")
         logkws = self.formatter.dropped(item, exception, response, self.spider)
@@ -68,11 +73,10 @@ class TestLogFormatter:
         assert lines == ["Dropped: \u2018", "{}"]
 
     def test_dropitem_default_log_level(self):
-        item = {}
+        item: dict[str, Any] = {}
         exception = DropItem("Test drop")
         response = Response("http://www.example.com")
-        spider = Spider("foo")
-        spider.crawler = get_crawler(Spider)
+        spider = Spider.from_crawler(get_crawler(Spider), "foo")
 
         logkws = self.formatter.dropped(item, exception, response, spider)
         assert logkws["level"] == logging.WARNING
@@ -112,7 +116,7 @@ class TestLogFormatter:
             logging.log(logkws["level"], "message")  # noqa: LOG015
 
     def test_dropitem_custom_log_level(self):
-        item = {}
+        item: dict[str, Any] = {}
         response = Response("http://www.example.com")
 
         exception = DropItem("Test drop", log_level="INFO")
@@ -145,7 +149,7 @@ class TestLogFormatter:
         logline = logkws["msg"] % logkws["args"]
         assert (
             logline
-            == "Spider error processing <GET http://www.example.com> (referer: http://example.org)"
+            == "Spider error processing <GET http://www.example.com/> (referer: http://example.org)"
         )
 
     def test_download_error_short(self):
@@ -155,7 +159,7 @@ class TestLogFormatter:
         request = Request("http://www.example.com")
         logkws = self.formatter.download_error(failure, request, self.spider)
         logline = logkws["msg"] % logkws["args"]
-        assert logline == "Error downloading <GET http://www.example.com>"
+        assert logline == "Error downloading <GET http://www.example.com/>"
 
     def test_download_error_long(self):
         # In practice, the complete traceback is shown by passing the
@@ -166,7 +170,9 @@ class TestLogFormatter:
             failure, request, self.spider, "Some message"
         )
         logline = logkws["msg"] % logkws["args"]
-        assert logline == "Error downloading <GET http://www.example.com>: Some message"
+        assert (
+            logline == "Error downloading <GET http://www.example.com/>: Some message"
+        )
 
     def test_scraped(self):
         item = CustomItem()
@@ -183,7 +189,7 @@ class LogFormatterSubclass(LogFormatter):
     def crawled(self, request, response, spider):
         kwargs = super().crawled(request, response, spider)
         CRAWLEDMSG = "Crawled (%(status)s) %(request)s (referer: %(referer)s) %(flags)s"
-        log_args = kwargs["args"]
+        log_args = cast("dict[str, Any]", kwargs["args"])
         log_args["flags"] = str(request.flags)
         return {
             "level": kwargs["level"],
@@ -194,9 +200,9 @@ class LogFormatterSubclass(LogFormatter):
 
 class TestLogformatterSubclass(TestLogFormatter):
     def setup_method(self):
-        self.formatter = LogFormatterSubclass()
-        self.spider = Spider("default")
-        self.spider.crawler = get_crawler(Spider)
+        crawler = get_crawler(Spider)
+        self.formatter = build_from_crawler(LogFormatterSubclass, crawler)
+        self.spider = Spider.from_crawler(crawler, "default")
 
     def test_crawled_without_referer(self):
         req = Request("http://www.example.com")
@@ -204,7 +210,7 @@ class TestLogformatterSubclass(TestLogFormatter):
         logkws = self.formatter.crawled(req, res, self.spider)
         logline = logkws["msg"] % logkws["args"]
         assert (
-            logline == "Crawled (200) <GET http://www.example.com> (referer: None) []"
+            logline == "Crawled (200) <GET http://www.example.com/> (referer: None) []"
         )
 
     def test_crawled_with_referer(self):
@@ -218,7 +224,7 @@ class TestLogformatterSubclass(TestLogFormatter):
         logline = logkws["msg"] % logkws["args"]
         assert (
             logline
-            == "Crawled (200) <GET http://www.example.com> (referer: http://example.com) ['cached']"
+            == "Crawled (200) <GET http://www.example.com/> (referer: http://example.com) ['cached']"
         )
 
     def test_flags_in_request(self):
@@ -228,7 +234,7 @@ class TestLogformatterSubclass(TestLogFormatter):
         logline = logkws["msg"] % logkws["args"]
         assert (
             logline
-            == "Crawled (200) <GET http://www.example.com> (referer: None) ['test', 'flag']"
+            == "Crawled (200) <GET http://www.example.com/> (referer: None) ['test', 'flag']"
         )
 
 
@@ -254,39 +260,50 @@ class DropSomeItemsPipeline:
 
 
 class TestShowOrSkipMessages:
-    @classmethod
-    def setup_class(cls):
-        cls.mockserver = MockServer()
-        cls.mockserver.__enter__()
-
-    @classmethod
-    def teardown_class(cls):
-        cls.mockserver.__exit__(None, None, None)
-
     def setup_method(self):
-        self.base_settings = {
+        self.base_settings: dict[str, Any] = {
             "LOG_LEVEL": "DEBUG",
             "ITEM_PIPELINES": {
                 DropSomeItemsPipeline: 300,
             },
         }
 
-    @inline_callbacks_test
-    def test_show_messages(self):
+    @coroutine_test
+    async def test_show_messages(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ) -> None:
         crawler = get_crawler(ItemSpider, self.base_settings)
-        with LogCapture() as lc:
-            yield crawler.crawl(mockserver=self.mockserver)
-        assert "Scraped from <200 http://127.0.0.1:" in str(lc)
-        assert "Crawled (200) <GET http://127.0.0.1:" in str(lc)
-        assert "Dropped: Ignoring item" in str(lc)
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(mockserver=mockserver)
+        assert "Scraped from <200 http://127.0.0.1:" in caplog.text
+        assert "Crawled (200) <GET http://127.0.0.1:" in caplog.text
+        assert "Dropped: Ignoring item" in caplog.text
 
-    @inline_callbacks_test
-    def test_skip_messages(self):
+    @coroutine_test
+    async def test_item_in_extra(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ) -> None:
+        crawler = get_crawler(ItemSpider, self.base_settings)
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(mockserver=mockserver)
+        scraped_record = next(
+            r for r in caplog.records if r.message.startswith("Scraped from")
+        )
+        dropped_record = next(
+            r for r in caplog.records if r.message.startswith("Dropped: Ignoring item")
+        )
+        assert hasattr(scraped_record, "item")
+        assert isinstance(cast("Any", dropped_record).item, (Item, dict))
+
+    @coroutine_test
+    async def test_skip_messages(
+        self, caplog: pytest.LogCaptureFixture, mockserver: MockServer
+    ) -> None:
         settings = self.base_settings.copy()
         settings["LOG_FORMATTER"] = SkipMessagesLogFormatter
         crawler = get_crawler(ItemSpider, settings)
-        with LogCapture() as lc:
-            yield crawler.crawl(mockserver=self.mockserver)
-        assert "Scraped from <200 http://127.0.0.1:" not in str(lc)
-        assert "Crawled (200) <GET http://127.0.0.1:" not in str(lc)
-        assert "Dropped: Ignoring item" not in str(lc)
+        with caplog.at_level(logging.DEBUG):
+            await crawler.crawl_async(mockserver=mockserver)
+        assert "Scraped from <200 http://127.0.0.1:" not in caplog.text
+        assert "Crawled (200) <GET http://127.0.0.1:" not in caplog.text
+        assert "Dropped: Ignoring item" not in caplog.text
