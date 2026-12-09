@@ -42,6 +42,10 @@ def url_is_from_any_domain(
     host = _parse_url(url).netloc.lower()
     if not host:
         return False
+    # Compare the domain, not credentials, and treat a trailing root label as
+    # equivalent to the bare domain.
+    host = host.rsplit("@", 1)[-1]
+    host = host.removesuffix(".")
     return any((host == d) or (host.endswith(f".{d}")) for d in map(str.lower, domains))
 
 

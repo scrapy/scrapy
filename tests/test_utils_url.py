@@ -24,7 +24,6 @@ def test_url_is_from_any_domain():
     url = "http://www.wheele-bin-art.co.uk/get/product/123"
     assert url_is_from_any_domain(url, ["wheele-bin-art.co.uk"])
     assert not url_is_from_any_domain(url, ["art.co.uk"])
-
     url = "http://wheele-bin-art.co.uk/get/product/123"
     assert url_is_from_any_domain(url, ["wheele-bin-art.co.uk"])
     assert not url_is_from_any_domain(url, ["art.co.uk"])
@@ -43,6 +42,21 @@ def test_url_is_from_any_domain():
     )
     assert not url_is_from_any_domain(url, ["testdomain.com"])
     assert not url_is_from_any_domain(url + ".testdomain.com", ["testdomain.com"])
+
+
+@pytest.mark.parametrize(
+    ("url", "domains", "expected"),
+    [
+        ("http://example.com./page", ["example.com"], True),
+        ("http://user:pass@example.com/page", ["example.com"], True),
+        ("http://user:pass@example.com./page", ["example.com"], True),
+        ("http://example.com./page", ["example.org"], False),
+    ],
+)
+def test_url_is_from_any_domain_normalizes_host(
+    url: str, domains: list[str], expected: bool
+) -> None:
+    assert url_is_from_any_domain(url, domains) is expected
 
 
 @pytest.mark.parametrize(
