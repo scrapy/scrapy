@@ -53,6 +53,8 @@ def test_url_is_from_any_domain():
         ("http://user:pass@example.com/page", ["example.com"], True),
         ("http://user:pass@example.com./page", ["example.com"], True),
         ("http://example.com.:8080/page", ["example.com:8080"], True),
+        ("http://[fe80::1%25zone.]:8080/page", ["[fe80::1%25zone.]:8080"], True),
+        ("http://[fe80::1%25zone.]:8080/page", ["[fe80::1%25zone]:8080"], False),
         ("http://example.com./page", ["example.org"], False),
     ],
 )

@@ -38,9 +38,8 @@ def _parse_url(url: UrlT | Request | Response) -> ParseResult:
 def _normalize_domain(value: str) -> str:
     """Drop credentials and a trailing root label, keeping any port."""
     value = value.rsplit("@", 1)[-1].lower()
-    if value.startswith("[") and "]" in value:
-        host, _, rest = value.partition("]")
-        return f"{host.removesuffix('.')}]{rest}"
+    if value.startswith("["):
+        return value
     host, sep, port = value.partition(":")
     return f"{host.removesuffix('.')}{sep}{port}"
 
