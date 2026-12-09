@@ -66,7 +66,10 @@ for them through the :reqmeta:`download_handler` metadata key:
 
 .. code-block:: python
 
-    Request("https://example.com", meta={"download_handler": "playwright"})
+    Request(
+        "https://example.com",
+        meta={"download_handler": "playwright", "playwright": True},
+    )
 
 :reqmeta:`download_handler` also accepts a URL scheme, e.g. ``"https"``, to use
 a handler from :setting:`DOWNLOAD_HANDLERS` on a request whose URL uses a
