@@ -85,8 +85,8 @@ class RFC2616Policy:
 
     def _parse_cachecontrol(self, r: Request | Response) -> dict[bytes, bytes | None]:
         if r not in self._cc_parsed:
-            cch = r.headers.get(b"Cache-Control", b"")
-            assert cch is not None
+            # Repeated fields are equivalent to a single comma-separated one.
+            cch = b", ".join(r.headers.getlist(b"Cache-Control"))
             parsed = parse_cachecontrol(cch)
             if isinstance(r, Response):
                 for key in self.ignore_response_cache_controls:

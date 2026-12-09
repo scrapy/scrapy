@@ -19,8 +19,8 @@ from scrapy import signals
 from scrapy.core.downloader._middleware import DownloaderMiddlewareManager
 from scrapy.downloadermiddlewares.httpcache import HttpCacheMiddleware
 from scrapy.exceptions import IgnoreRequest
-from scrapy.extensions.httpcache import DummyPolicy, rfc1123_to_epoch
-from scrapy.http import BodyFileResponse, HtmlResponse, Request, Response
+from scrapy.extensions.httpcache import DummyPolicy, RFC2616Policy, rfc1123_to_epoch
+from scrapy.http import BodyFileResponse, Headers, HtmlResponse, Request, Response
 from scrapy.spiders import Spider
 from scrapy.utils.asyncio import sleep
 from scrapy.utils.defer import deferred_from_coro, maybe_deferred_to_future
@@ -902,6 +902,27 @@ class DbmStorageTestMixin(StorageTestMixin):
             k: v for k, v in data.items() if k in ("status", "url", "headers", "body")
         }
         storage.db[f"{key}_data"] = pickle.dumps(data, protocol=4)
+
+
+@pytest.mark.parametrize(
+    "cache_control",
+    [
+        [b"no-store, private"],
+        [b"no-store", b"private"],
+        [b"private", b"no-store"],
+    ],
+)
+def test_rfc2616_policy_reads_every_cache_control_header(
+    cache_control: list[bytes],
+) -> None:
+    policy = RFC2616Policy(get_crawler().settings)
+    request = Request("https://example.com")
+    response = Response(
+        "https://example.com",
+        headers=Headers({b"Cache-Control": cache_control, b"ETag": [b'"v1"']}),
+        request=request,
+    )
+    assert not policy.should_cache_response(response, request)
 
 
 class TestFilesystemStorageWithDummyPolicy(
