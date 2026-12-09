@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -93,3 +94,46 @@ async def test_spider_state_saving_signal_fires(tmp_path: Path) -> None:
     await ss._spider_closed(spider)
 
     assert saving_calls == [{"key": "value"}]
+
+
+@coroutine_test
+async def test_persist_state_failure_preserves_previous_state(tmp_path: Path) -> None:
+    """Test that a serialization failure does not truncate the previous state file."""
+    jobdir = str(tmp_path)
+    state_file = tmp_path / "spider.state"
+
+    # Initial successful save
+    crawler = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss = build_from_crawler(SpiderState, crawler)
+    spider = Spider(name="default")
+    await ss._spider_opened(spider)
+    spider.state = {"last_page": 250}
+    await ss._spider_closed(spider)
+
+    # Verify initial state was saved
+    import pickle
+    assert pickle.loads(state_file.read_bytes()) == {"last_page": 250}
+    assert state_file.stat().st_size > 0
+
+    # Now attempt to save an unpickleable state
+    spider2 = Spider(name="default")
+    crawler2 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss2 = build_from_crawler(SpiderState, crawler2)
+    await ss2._spider_opened(spider2)
+    spider2.state = {"last_page": 500, "lock": Lock()}  # Lock is not pickleable
+
+    # This should raise a TypeError
+    with pytest.raises(TypeError, match="cannot pickle"):
+        await ss2._spider_closed(spider2)
+
+    # The previous state should still be intact
+    assert state_file.stat().st_size > 0
+    recovered = pickle.loads(state_file.read_bytes())
+    assert recovered == {"last_page": 250}
+
+    # New spider should be able to load the old state
+    spider3 = Spider(name="default")
+    crawler3 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss3 = build_from_crawler(SpiderState, crawler3)
+    await ss3._spider_opened(spider3)
+    assert spider3.state == {"last_page": 250}

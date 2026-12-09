@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import os
 import pickle
+import tempfile
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
@@ -40,9 +43,22 @@ class SpiderState:
             spider.state = {}
 
     def _persist_state(self, spider: Spider) -> None:
-        with Path(self.statefn).open("wb") as f:
-            assert hasattr(spider, "state")
-            pickle.dump(spider.state, f, protocol=4)
+        assert hasattr(spider, "state")
+        data = pickle.dumps(spider.state, protocol=4)
+        state_path = Path(self.statefn)
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=state_path.parent, delete=False
+        ) as tmp:
+            tmp.write(data)
+            tmp_path = tmp.name
+        try:
+            os.replace(tmp_path, state_path)
+        except BaseException:
+            # If anything goes wrong during replace, clean up temp file
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
+            raise
 
     async def _spider_opened(self, spider: Spider) -> None:
         self._load_state(spider)
