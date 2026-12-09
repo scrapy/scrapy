@@ -39,7 +39,7 @@ from scrapy.utils.defer import (
     maybe_deferred_to_future,
 )
 from scrapy.utils.misc import build_from_crawler, load_object
-from scrapy.utils.python import without_none_values
+from scrapy.utils.python import global_object_name, without_none_values
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -193,6 +193,10 @@ class FeedStorageProtocol(Protocol):
 
         .. versionchanged:: 2.20.0
            This method may now be a coroutine function (``async def``).
+
+        .. versionchanged:: VERSION
+           Returning a Deferred is deprecated in favor of defining this
+           method as a coroutine function.
         """
 
 
@@ -206,8 +210,8 @@ class BlockingFeedStorage(ABC):
 
         return NamedTemporaryFile(prefix="feed-", dir=path)
 
-    def store(self, file: IO[bytes]) -> Deferred[None]:
-        return deferred_from_coro(run_in_thread(self._store_in_thread, file))
+    async def store(self, file: IO[bytes]) -> None:
+        await run_in_thread(self._store_in_thread, file)
 
     @abstractmethod
     def _store_in_thread(self, file: IO[bytes]) -> None:
@@ -356,10 +360,11 @@ class S3FeedStorage(BlockingFeedStorage):
             feed_options=feed_options,
         )
 
-    def store(self, file: IO[bytes]) -> Deferred[None]:
+    async def store(self, file: IO[bytes]) -> None:
         if is_asyncio_available() and is_aioboto3_available():
-            return deferred_from_coro(self._store_async(file))
-        return super().store(file)
+            await self._store_async(file)
+        else:
+            await super().store(file)
 
     async def _store_async(self, file: IO[bytes]) -> None:
         import aioboto3  # noqa: PLC0415
@@ -909,7 +914,10 @@ class FeedExporter:
             f"feedexport/item_count/{slot_type}", slot.itemcount
         )
         try:
-            await ensure_awaitable(slot.storage.store(self._get_file(slot)))
+            await ensure_awaitable(
+                slot.storage.store(self._get_file(slot)),
+                _warn=global_object_name(slot.storage.store),
+            )
         except FileExistsError:
             self._skip(slot)
             self.crawler.stats.inc_value(f"feedexport/failed_count/{slot_type}")

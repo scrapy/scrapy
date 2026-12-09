@@ -7,9 +7,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+import pytest
 from twisted.internet.defer import Deferred, succeed
 from w3lib.url import file_uri_to_path
 
+from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.exporters import JsonLinesItemExporter
 from scrapy.extensions.feedexport import FileFeedStorage
 from scrapy.utils.asyncio import call_later
@@ -19,8 +21,6 @@ from tests.utils.feedexport import PARSERS, export_by_path, unique_path
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable
-
-    import pytest
 
     from scrapy import Spider
     from tests.mockserver.http import MockServer
@@ -181,12 +181,16 @@ class TestAsyncFeedExport:
     async def test_storage_deferred_store(
         self, mockserver: MockServer, tmp_path: Path
     ) -> None:
-        data = await self._export(
-            mockserver,
-            tmp_path,
-            self.items,
-            {"FEED_STORAGES": {"file": DeferredFeedStorage}},
-        )
+        with pytest.warns(
+            ScrapyDeprecationWarning,
+            match="DeferredFeedStorage.store returned a Deferred",
+        ):
+            data = await self._export(
+                mockserver,
+                tmp_path,
+                self.items,
+                {"FEED_STORAGES": {"file": DeferredFeedStorage}},
+            )
         assert self._parse_jsonlines(data) == self._sorted(self.items)
 
     @coroutine_test

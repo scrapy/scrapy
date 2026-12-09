@@ -24,7 +24,6 @@ from scrapy.extensions.feedexport import (
     S3FeedStorage,
     StdoutFeedStorage,
 )
-from scrapy.utils.defer import maybe_deferred_to_future
 from scrapy.utils.misc import build_from_crawler
 from scrapy.utils.test import get_crawler
 from tests.mockserver.ftp import MockFTPServer
@@ -152,7 +151,7 @@ class TestFTPFeedStorage:
         spider = get_test_spider()
         file = storage.open(spider)
         file.write(content)
-        await maybe_deferred_to_future(storage.store(file))
+        await storage.store(file)
 
     def _assert_stored(self, path: Path, content: bytes, unlink: bool = True) -> None:
         assert path.exists()
@@ -230,7 +229,7 @@ class TestFTPFeedStorage:
             assert storage.timeout == 300
             file = storage.open(get_test_spider())
             file.write(b"foo")
-            await maybe_deferred_to_future(storage.store(file))
+            await storage.store(file)
             self._assert_stored(ftp_server.path / "file", b"foo")
 
     @coroutine_test
@@ -365,7 +364,7 @@ class TestS3FeedStorage:
         file = mock.MagicMock()
 
         storage.s3_client = mock.MagicMock()
-        await maybe_deferred_to_future(storage.store(file))
+        await storage.store(file)
         assert storage.s3_client.upload_fileobj.call_args == mock.call(
             Bucket=bucket, Key=key, Fileobj=file
         )
@@ -559,7 +558,7 @@ class TestS3FeedStorage:
         assert storage.acl is None
 
         storage.s3_client = mock.MagicMock()
-        await maybe_deferred_to_future(storage.store(BytesIO(b"test file")))
+        await storage.store(BytesIO(b"test file"))
         acl = (
             storage.s3_client.upload_fileobj.call_args[1]
             .get("ExtraArgs", {})
@@ -580,7 +579,7 @@ class TestS3FeedStorage:
         assert storage.acl == "custom-acl"
 
         storage.s3_client = mock.MagicMock()
-        await maybe_deferred_to_future(storage.store(BytesIO(b"test file")))
+        await storage.store(BytesIO(b"test file"))
         acl = storage.s3_client.upload_fileobj.call_args[1]["ExtraArgs"]["ACL"]
         assert acl == "custom-acl"
 
@@ -606,7 +605,7 @@ class TestS3FeedStorage:
         with mock.patch.object(
             aioboto3.Session, "client", return_value=client_cm
         ) as client_call:
-            await maybe_deferred_to_future(storage.store(file))
+            await storage.store(file)
 
         client_call.assert_called_once_with("s3", **storage._client_kwargs)
         client.upload_fileobj.assert_awaited_once_with(
@@ -657,9 +656,7 @@ class TestS3FeedStorage:
                     "ACL": "custom-acl",
                 },
             )
-            stored = storage.store(BytesIO(b"test file"))
-            assert stored is not None
-            await maybe_deferred_to_future(stored)
+            await storage.store(BytesIO(b"test file"))
             stub.assert_no_pending_responses()
 
     @pytest.mark.parametrize(
@@ -688,10 +685,8 @@ class TestS3FeedStorage:
         )
         with Stubber(storage.s3_client) as stub:
             stub.add_client_error("put_object", service_error_code=error_code)
-            stored = storage.store(BytesIO(b"test file"))
-            assert stored is not None
             with pytest.raises(exception or ClientError):
-                await maybe_deferred_to_future(stored)
+                await storage.store(BytesIO(b"test file"))
 
     @pytest.mark.requires_aioboto3
     @pytest.mark.only_asyncio
@@ -728,9 +723,9 @@ class TestS3FeedStorage:
         with mock.patch.object(aioboto3.Session, "client", return_value=client_cm):
             if error_code:
                 with pytest.raises(exception or ClientError):
-                    await maybe_deferred_to_future(storage.store(file))
+                    await storage.store(file)
             else:
-                await maybe_deferred_to_future(storage.store(file))
+                await storage.store(file)
 
         client.put_object.assert_awaited_once_with(
             Bucket="mybucket",
@@ -796,7 +791,7 @@ class TestGCSFeedStorage:
 
             f = mock.Mock()
             storage = GCSFeedStorage(uri, project_id, acl)
-            await maybe_deferred_to_future(storage.store(f))
+            await storage.store(f)
 
             f.seek.assert_called_once_with(0)
             m.assert_called_once_with(project=project_id)
@@ -815,7 +810,7 @@ class TestGCSFeedStorage:
             storage = GCSFeedStorage(
                 "gs://mybucket/export.csv", "myproject-123", None, timeout=300
             )
-            await maybe_deferred_to_future(storage.store(f))
+            await storage.store(f)
 
         blob_mock.upload_from_file.assert_called_once_with(
             f, predefined_acl=None, timeout=300
@@ -836,7 +831,7 @@ class TestGCSFeedStorage:
             f = mock.Mock()
             storage = GCSFeedStorage(uri, project_id, acl)
             with pytest.raises(OSError, match="Upload failed"):
-                await maybe_deferred_to_future(storage.store(f))
+                await storage.store(f)
 
             f.seek.assert_called_once_with(0)
             m.assert_called_once_with(project=project_id)
@@ -859,7 +854,7 @@ class TestGCSFeedStorage:
                 "publicRead",
                 feed_options={"mode": "create"},
             )
-            await maybe_deferred_to_future(storage.store(f))
+            await storage.store(f)
             blob_mock.upload_from_file.assert_called_once_with(
                 f, predefined_acl="publicRead", if_generation_match=0
             )
@@ -882,7 +877,7 @@ class TestGCSFeedStorage:
                 feed_options={"mode": "create"},
             )
             with pytest.raises(FileExistsError):
-                await maybe_deferred_to_future(storage.store(f))
+                await storage.store(f)
             f.close.assert_called_once_with()
 
     @coroutine_test
@@ -901,7 +896,7 @@ class TestGCSFeedStorage:
                 "publicRead",
                 feed_options={"mode": "append"},
             )
-            await maybe_deferred_to_future(storage.store(f))
+            await storage.store(f)
 
             bucket_mock.get_blob.assert_called_once_with("export.csv")
             bucket_mock.blob.assert_called_once_with("export.csv")
@@ -928,7 +923,7 @@ class TestGCSFeedStorage:
                 "publicRead",
                 feed_options={"mode": "append"},
             )
-            await maybe_deferred_to_future(storage.store(f))
+            await storage.store(f)
 
             part_name = bucket_mock.blob.call_args.args[0]
             assert part_name.startswith("export.csv.")
@@ -962,7 +957,7 @@ class TestGCSFeedStorage:
                 feed_options={"overwrite": False},
                 timeout=300,
             )
-            await maybe_deferred_to_future(storage.store(f))
+            await storage.store(f)
 
             bucket_mock.get_blob.assert_called_once_with("export.csv", timeout=300)
             part_mock.upload_from_file.assert_called_once_with(
@@ -992,7 +987,7 @@ class TestGCSFeedStorage:
                 None,
                 feed_options={"mode": "append"},
             )
-            await maybe_deferred_to_future(storage.store(mock.Mock()))
+            await storage.store(mock.Mock())
 
             blob_mock.compose.assert_called_once()
             blob_mock.acl.save_predefined.assert_not_called()
@@ -1016,7 +1011,7 @@ class TestGCSFeedStorage:
                 feed_options={"mode": "append"},
             )
             with pytest.raises(OSError, match="Compose failed"):
-                await maybe_deferred_to_future(storage.store(f))
+                await storage.store(f)
 
             part_mock.delete.assert_called_once_with(client=client_mock)
             f.close.assert_called_once_with()
@@ -1032,7 +1027,7 @@ class TestGCSFeedStorage:
             storage = GCSFeedStorage(
                 "gs://mybucket/export.csv", "myproject-123", "publicRead"
             )
-            await maybe_deferred_to_future(storage.store(mock.Mock()))
+            await storage.store(mock.Mock())
 
             bucket_mock.get_blob.assert_not_called()
             blob_mock.compose.assert_not_called()

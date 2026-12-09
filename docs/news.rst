@@ -40,6 +40,18 @@ Backward-incompatible changes
     :class:`~twisted.python.failure.Failure` objects.
     (TBD)
 
+Deprecations
+~~~~~~~~~~~~
+
+-   Returning a :class:`~twisted.internet.defer.Deferred` from the
+    ``store()`` method of a feed storage backend is deprecated in favor of
+    defining it as a coroutine function.
+
+    The built-in asynchronous feed storage backends now return coroutines
+    instead of Deferred objects.
+
+    (TBD)
+
 
 Scrapy 2.20.0 (2026-11-06)
 --------------------------
