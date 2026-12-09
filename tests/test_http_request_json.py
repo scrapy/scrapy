@@ -172,6 +172,29 @@ class TestJsonRequest(TestRequestBase):
             assert kwargs["ensure_ascii"] is True
             assert kwargs["allow_nan"] is True
 
+    def test_replace_new_dumps_kwargs(self):
+        """Test that replace uses new dumps_kwargs when provided, not the old ones"""
+        data1 = {"name1": "value1"}
+        data2 = {"name2": "value2"}
+        old_kwargs = {"ensure_ascii": True}
+        new_kwargs = {"ensure_ascii": False}
+        r1 = self.request_class(
+            url="http://www.example.com/", data=data1, dumps_kwargs=old_kwargs
+        )
+        r2 = r1.replace(data=data2, dumps_kwargs=new_kwargs)
+        # ensure_ascii=False should allow non-ASCII characters unescaped
+        assert r2.body == json.dumps(data2, ensure_ascii=False).encode()
+
+    def test_replace_dumps_kwargs_decimal(self):
+        """Test that replace with new dumps_kwargs can serialize Decimal via default=str"""
+        from decimal import Decimal
+        data1 = {"value": 1}
+        data2 = {"value": Decimal("1.25")}
+        options = {"default": str}
+        r1 = self.request_class(url="http://www.example.com/", data=data1)
+        r2 = r1.replace(data=data2, dumps_kwargs=options)
+        assert r2.body == b'{"value": "1.25"}'
+
     def test_replacement_both_body_and_data_warns(self):
         """Test that we get a warning if both body and data are passed"""
         body1 = None

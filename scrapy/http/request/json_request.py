@@ -57,13 +57,17 @@ class JsonRequest(Request):
         body_passed = kwargs.get("body") is not None
         data: Any = kwargs.pop("data", None)
         data_passed: bool = data is not None
+        dumps_kwargs: dict[str, Any] | None = kwargs.pop("dumps_kwargs", None)
 
         if body_passed and data_passed:
             warnings.warn(
                 "Both body and data passed. data will be ignored", stacklevel=2
             )
         elif not body_passed and data_passed:
-            kwargs["body"] = self._dumps(data)
+            if dumps_kwargs is not None:
+                kwargs["body"] = json.dumps(data, **dumps_kwargs).encode()
+            else:
+                kwargs["body"] = self._dumps(data)
 
         return super().replace(*args, cls=cls, **kwargs)
 
