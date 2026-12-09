@@ -35,18 +35,27 @@ def _parse_url(url: UrlT | Request | Response) -> ParseResult:
     return urlparse_cached(url)
 
 
+def _normalize_domain(value: str) -> str:
+    """Drop credentials and a trailing root label, keeping any port."""
+    value = value.rsplit("@", 1)[-1].lower()
+    if value.startswith("[") and "]" in value:
+        host, _, rest = value.partition("]")
+        return f"{host.removesuffix('.')}]{rest}"
+    host, sep, port = value.partition(":")
+    return f"{host.removesuffix('.')}{sep}{port}"
+
+
 def url_is_from_any_domain(
     url: UrlT | Request | Response, domains: Iterable[str]
 ) -> bool:
     """Return True if the url belongs to any of the given domains"""
-    host = _parse_url(url).netloc.lower()
+    host = _normalize_domain(_parse_url(url).netloc)
     if not host:
         return False
-    # Compare the domain, not credentials, and treat a trailing root label as
-    # equivalent to the bare domain.
-    host = host.rsplit("@", 1)[-1]
-    host = host.removesuffix(".")
-    return any((host == d) or (host.endswith(f".{d}")) for d in map(str.lower, domains))
+    return any(
+        (host == domain) or (host.endswith(f".{domain}"))
+        for domain in map(_normalize_domain, domains)
+    )
 
 
 def _spider_domains(spider: type[Spider]) -> Iterable[str]:

@@ -48,8 +48,11 @@ def test_url_is_from_any_domain():
     ("url", "domains", "expected"),
     [
         ("http://example.com./page", ["example.com"], True),
+        ("http://example.com/page", ["example.com."], True),
+        ("http://example.com./page", ["example.com."], True),
         ("http://user:pass@example.com/page", ["example.com"], True),
         ("http://user:pass@example.com./page", ["example.com"], True),
+        ("http://example.com.:8080/page", ["example.com:8080"], True),
         ("http://example.com./page", ["example.org"], False),
     ],
 )
