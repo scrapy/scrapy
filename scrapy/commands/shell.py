@@ -10,7 +10,12 @@ import asyncio
 from threading import Thread
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from scrapy.commands import ScrapyCommand, _add_curl_option, _request_from_curl
+from scrapy.commands import (
+    ScrapyCommand,
+    _add_curl_option,
+    _is_valid_url_arg,
+    _request_from_curl,
+)
 from scrapy.core.engine import ExecutionEngine
 from scrapy.crawler import AsyncCrawlerProcess, Crawler
 from scrapy.exceptions import UsageError
@@ -89,8 +94,10 @@ class Command(ScrapyCommand):
             )
             url = request.url
         elif url:
-            # first argument may be a local file
-            url = guess_scheme(url)
+            assert self.settings is not None
+            if not _is_valid_url_arg([url], self.settings):
+                # first argument may be a local file
+                url = guess_scheme(url)
 
         assert self.crawler_process
         spider_loader = self.crawler_process.spider_loader

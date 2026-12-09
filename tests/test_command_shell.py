@@ -147,6 +147,11 @@ class TestShellCommand:
         _, out, _ = proc("shell", str(filepath), "-c", "item")
         assert "{}" in out
 
+    def test_data_url(self) -> None:
+        ret, out, err = proc("shell", "data:text/plain,Works", "-c", "response.text")
+        assert ret == 0, err
+        assert "Works" in out
+
     def test_local_nofile(self) -> None:
         filepath = "file:///tests/sample_data/test_site/nothinghere.html"
         ret, out, err = proc("shell", filepath, "-c", "item")
