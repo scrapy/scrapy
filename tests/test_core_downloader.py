@@ -260,11 +260,12 @@ async def test_download_delay_drawn_once_per_request(
     monkeypatch.setattr(Slot, "download_delay", lambda self: next(delay_draws))
     downloader = _downloader()
 
+    first = Request("data:,first")
     try:
-        downloader.fetch(Request("data:,first"))
+        downloader.fetch(first)
         downloader.fetch(Request("data:,second"))
         await sleep(0)
-        (slot,) = downloader.slots.values()
+        slot = downloader.slots[downloader.get_slot_key(first)]
         first_sent_at = slot.lastseen
         clock.advance(drawn_for_second)
         second_sent_at = slot.lastseen
