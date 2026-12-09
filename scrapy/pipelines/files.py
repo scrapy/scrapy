@@ -240,7 +240,9 @@ class S3FilesStore:
         self.s3_client = session.create_client("s3", **self._client_kwargs)
         if not uri.startswith("s3://"):
             raise ValueError(f"Incorrect URI scheme in {uri}, expected 's3'")
-        self.bucket, self.prefix = uri[5:].split("/", 1)
+        self.bucket, _, self.prefix = uri[5:].partition("/")
+        if not self.bucket:
+            raise ValueError(f"Incorrect URI in {uri}, expected a bucket name")
 
         # Created lazily, from within the running event loop, and closed by
         # close().
@@ -398,7 +400,9 @@ class GCSFilesStore:
         from google.cloud import storage  # noqa: PLC0415
 
         client = storage.Client(project=self.GCS_PROJECT_ID)
-        bucket, prefix = uri[5:].split("/", 1)
+        bucket, _, prefix = uri[5:].partition("/")
+        if not bucket:
+            raise ValueError(f"Incorrect URI in {uri}, expected a bucket name")
         self.bucket = client.bucket(bucket)
         self.prefix: str = prefix
         permissions = self.bucket.test_iam_permissions(
