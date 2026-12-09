@@ -71,10 +71,6 @@ for them through the :reqmeta:`download_handler` metadata key:
         meta={"download_handler": "playwright", "playwright": True},
     )
 
-Handlers may expect more metadata keys of their own. scrapy-playwright, for
-example, only uses a browser for requests that also set its ``playwright``
-key, and downloads the rest like the default handler.
-
 :reqmeta:`download_handler` also accepts a URL scheme, e.g. ``"https"``, to use
 a handler from :setting:`DOWNLOAD_HANDLERS` on a request whose URL uses a
 different scheme.
