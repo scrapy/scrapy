@@ -38,12 +38,46 @@ class CurlParser(argparse.ArgumentParser):
 
 
 curl_parser = CurlParser()
-curl_parser.add_argument("url")
+curl_parser.add_argument("url", nargs="*")
 curl_parser.add_argument("-H", "--header", dest="headers", action="append")
 curl_parser.add_argument("-X", "--request", dest="method")
 curl_parser.add_argument("-b", "--cookie", dest="cookies", action="append")
-curl_parser.add_argument("-d", "--data", "--data-raw", dest="data", action=DataAction)
+curl_parser.add_argument(
+    "-d",
+    "--data",
+    "--data-raw",
+    "--data-binary",
+    "--data-ascii",
+    dest="data",
+    action=DataAction,
+)
 curl_parser.add_argument("-u", "--user", dest="auth")
+curl_parser.add_argument("-A", "--user-agent", dest="user_agent")
+curl_parser.add_argument("-e", "--referer", dest="referer")
+curl_parser.add_argument("-G", "--get", dest="get", action="store_true")
+
+# Options registered above (or in safe_to_ignore_arguments) that take the
+# following token as their value. Used to tell real URLs apart from option
+# values when picking the URL out of the raw tokens.
+_VALUE_OPTIONS = {
+    "-H",
+    "--header",
+    "-X",
+    "--request",
+    "-b",
+    "--cookie",
+    "-d",
+    "--data",
+    "--data-raw",
+    "--data-binary",
+    "--data-ascii",
+    "-u",
+    "--user",
+    "-A",
+    "--user-agent",
+    "-e",
+    "--referer",
+}
 
 
 safe_to_ignore_arguments = [
@@ -57,6 +91,18 @@ safe_to_ignore_arguments = [
 
 for argument in safe_to_ignore_arguments:
     curl_parser.add_argument(*argument, action="store_true")
+
+
+def _parse_cookies(parsed_args: argparse.Namespace) -> dict[str, str]:
+    cookies: dict[str, str] = {}
+    for cookie_param in parsed_args.cookies or ():
+        # curl can treat this parameter as either "key=value; key2=value2" pairs, or a filename.
+        # Scrapy will only support key-value pairs.
+        if "=" not in cookie_param:
+            continue
+        for name, morsel in SimpleCookie(cookie_param).items():
+            cookies[name] = morsel.value
+    return cookies
 
 
 def _parse_headers_and_cookies(
@@ -80,13 +126,15 @@ def _parse_headers_and_cookies(
         else:
             headers.append((name, val))
 
-    for cookie_param in parsed_args.cookies or ():
-        # curl can treat this parameter as either "key=value; key2=value2" pairs, or a filename.
-        # Scrapy will only support key-value pairs.
-        if "=" not in cookie_param:
-            continue
-        for name, morsel in SimpleCookie(cookie_param).items():
-            cookies[name] = morsel.value
+    cookies.update(_parse_cookies(parsed_args))
+
+    header_names = {name.title() for name, _ in headers}
+    for header_name, value in (
+        ("User-Agent", parsed_args.user_agent),
+        ("Referer", parsed_args.referer),
+    ):
+        if value is not None and header_name not in header_names:
+            headers.append((header_name, value))
 
     if parsed_args.auth:
         user, _, password = parsed_args.auth.partition(":")
@@ -216,7 +264,35 @@ def curl_to_request_kwargs(
         else:
             raise ValueError(msg)
 
-    url = parsed_args.url
+    # Unknown options may take a value ("--max-time 5 URL"); argparse hands
+    # such values to the url positional, swallowing the real URL (#8427).
+    # Walk the raw tokens, ignoring tokens that are the value of a known
+    # option. Prefer tokens that do not follow an unknown option either
+    # (those are likely unknown-option values); fall back to all remaining
+    # tokens when that leaves nothing (unknown boolean flags take no
+    # value). Prefer a URL with a scheme among the chosen set.
+    tokens = curl_args[1:]
+    unknown_options = {arg.split("=", 1)[0] for arg in argv if arg.startswith("-")}
+
+    def _candidates(exclude_unknown_values: bool) -> list[str]:
+        result: list[str] = []
+        for i, token in enumerate(tokens):
+            if token.startswith("-"):
+                continue
+            previous = tokens[i - 1].split("=", 1)[0] if i else None
+            if previous in _VALUE_OPTIONS:
+                continue
+            if exclude_unknown_values and previous in unknown_options:
+                continue
+            result.append(token)
+        return result
+
+    candidates = _candidates(exclude_unknown_values=True) or _candidates(
+        exclude_unknown_values=False
+    )
+    if not candidates:
+        curl_parser.error("the following arguments are required: url")
+    url = next((c for c in candidates if "://" in c), candidates[0])
 
     # curl automatically prepends 'http' if the scheme is missing, but Request
     # needs the scheme to work
@@ -235,10 +311,16 @@ def curl_to_request_kwargs(
     if cookies:
         result["cookies"] = cookies
     if parsed_args.data:
-        result["body"] = parsed_args.data
-        if not parsed_args.method:
-            # if the "data" is specified but the "method" is not specified,
-            # the default method is 'POST'
-            result["method"] = "POST"
+        if parsed_args.get:
+            # -G/--get: curl appends the data to the URL query string and
+            # sends a GET request instead of a body (#8427).
+            sep = "&" if parsed_url.query else "?"
+            result["url"] = f"{url}{sep}{parsed_args.data}"
+        else:
+            result["body"] = parsed_args.data
+            if not parsed_args.method:
+                # if the "data" is specified but the "method" is not specified,
+                # the default method is 'POST'
+                result["method"] = "POST"
 
     return result

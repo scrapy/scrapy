@@ -413,6 +413,56 @@ class TestCurlToRequestKwargs:
                 "curl --bar --baz http://www.example.com", ignore_unknown_options=False
             )
 
+    def test_unknown_option_with_value_does_not_swallow_url(self):
+        # -x is not a supported option and takes a value: the proxy address
+        # must not become the URL (#8427).
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", category=UserWarning, message="Unrecognized options:"
+            )
+            result = curl_to_request_kwargs(
+                "curl -x http://127.0.0.1:8080 https://httpbin.org/get"
+            )
+            assert result["url"] == "https://httpbin.org/get"
+
+            # Same for a long unknown option with a separate value.
+            result = curl_to_request_kwargs("curl --max-time 5 https://example.com/get")
+            assert result["url"] == "https://example.com/get"
+
+            # And for the --opt=value form.
+            result = curl_to_request_kwargs("curl --max-time=5 https://example.com/get")
+            assert result["url"] == "https://example.com/get"
+
+    def test_user_agent_and_referer_options(self):
+        result = curl_to_request_kwargs(
+            "curl -A ua/1 -e https://example.com/page https://httpbin.org/get"
+        )
+        assert result["url"] == "https://httpbin.org/get"
+        assert ("User-Agent", "ua/1") in result["headers"]
+        assert ("Referer", "https://example.com/page") in result["headers"]
+
+        # An explicit -H header wins over -A.
+        result = curl_to_request_kwargs(
+            'curl -A ua/1 -H "User-Agent: custom" https://httpbin.org/get'
+        )
+        assert result["headers"] == [("User-Agent", "custom")]
+
+    def test_get_flag_appends_data_to_query(self):
+        result = curl_to_request_kwargs("curl -G https://httpbin.org/get -d q=a")
+        assert result == {
+            "method": "GET",
+            "url": "https://httpbin.org/get?q=a",
+        }
+
+        result = curl_to_request_kwargs("curl -G 'https://httpbin.org/get?x=1' -d q=a")
+        assert result["url"] == "https://httpbin.org/get?x=1&q=a"
+        assert "body" not in result
+
+    def test_data_binary_alias(self):
+        result = curl_to_request_kwargs("curl --data-binary a=b https://example.com")
+        assert result["method"] == "POST"
+        assert result["body"] == "a=b"
+
     def test_must_start_with_curl_error(self):
         with pytest.raises(ValueError, match="A curl command must start"):
             curl_to_request_kwargs("carl -X POST http://example.org")
