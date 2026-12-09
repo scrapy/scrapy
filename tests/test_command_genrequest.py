@@ -95,6 +95,26 @@ class TestFormatCode:
         )
         assert _format_code(self.CODE) == 'Request(url="x")\n'
 
+    def test_ruff_utf8(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # ruff reads and writes UTF-8 regardless of the locale encoding.
+        monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/ruff")
+        kwargs: dict[str, Any] = {}
+
+        def _run(*args: Any, **kw: Any) -> SimpleNamespace:
+            kwargs.update(kw)
+            return SimpleNamespace(stdout=self.CODE)
+
+        monkeypatch.setattr(subprocess, "run", _run)
+        _format_code(self.CODE)
+        assert kwargs["encoding"] == "utf-8"
+
+    @pytest.mark.skipif(shutil.which("ruff") is None, reason="ruff is not installed")
+    def test_ruff_non_ascii(self) -> None:
+        code = "Request(url='http://example.com/é日本')"
+        assert _parse_request_call(_format_code(code)) == {
+            "url": "http://example.com/é日本"
+        }
+
     def test_ruff_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/ruff")
 
