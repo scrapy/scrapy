@@ -20,7 +20,7 @@ from twisted.internet.interfaces import (
 from twisted.internet.protocol import Factory, Protocol
 from twisted.internet.testing import MemoryReactorClock, StringTransport
 from twisted.python.failure import Failure
-from twisted.web._newclient import BadHeaders, RequestNotSent
+from twisted.web._newclient import BadHeaders, RequestGenerationFailed, RequestNotSent
 from twisted.web._newclient import Request as TxClientRequest
 from twisted.web.client import URI, BrowserLikePolicyForHTTPS
 from zope.interface import implementer
@@ -39,7 +39,6 @@ from scrapy.core.downloader.handlers.http11 import (
     _ScrapyAgent,
     _ScrapyHTTP11ClientProtocol,
     _ScrapyTxHeaders,
-    _ScrapyTxRequest,
     _tunnel_request_data,
     _TunnelEndpoint,
     _TunnelingAgent,
@@ -85,6 +84,7 @@ if TYPE_CHECKING:
     from twisted.internet.interfaces import IProtocol, IStreamClientEndpoint
 
     from scrapy.core.downloader.handlers import DownloadHandlerProtocol
+    from tests.mockserver.http import MockServer
     from tests.utils.bases.download_handlers_http import HeaderNameCase
 
 
@@ -857,71 +857,37 @@ class TestWireHeaders:
             (b"Host", b"example.com"),
         ]
 
-
-class _FakeTransport:
-    def __init__(self) -> None:
-        self.data = b""
-
-    def writeSequence(self, data: list[bytes]) -> None:
-        self.data += b"".join(data)
-
-
-class TestScrapyTxRequest:
-    def test_headers_copy(self) -> None:
-        headers = _ScrapyTxHeaders(
-            {b"x-a": [b"1"]}, names={b"x-a": b"x-a"}, order=(b"x-a",)
-        )
-        copy = headers.copy()
-        assert isinstance(copy, _ScrapyTxHeaders)
-        assert copy._names == headers._names
-        assert copy._order == headers._order
-        assert list(copy.getAllRawHeaders()) == list(headers.getAllRawHeaders())
-
+    @coroutine_test
     @pytest.mark.parametrize(
-        ("user_headers", "te_or_cl", "persistent", "expected"),
+        ("headers", "expected"),
         [
-            ({}, None, False, b"Connection: close\r\nHost: example.com\r\n"),
-            (
-                {b"connection": [b"keep-alive"]},
-                None,
-                False,
-                b"Host: example.com\r\nconnection: keep-alive\r\n",
-            ),
-            (
-                {},
-                b"Transfer-Encoding: chunked\r\n",
-                True,
-                b"Transfer-Encoding: chunked\r\nHost: example.com\r\n",
-            ),
-            (
-                {b"transfer-encoding": [b"chunked"]},
-                b"Content-Length: 3\r\n",
-                True,
-                b"Host: example.com\r\ntransfer-encoding: chunked\r\n",
-            ),
+            ({}, (b"Connection", b"close")),
+            ({"connection": "keep-alive"}, (b"connection", b"keep-alive")),
         ],
     )
-    def test_generated_headers(
-        self,
-        user_headers: dict[bytes, list[bytes]],
-        te_or_cl: bytes | None,
-        persistent: bool,
-        expected: bytes,
+    async def test_not_persistent(
+        self, headers: dict[str, str], expected: tuple[bytes, bytes]
     ) -> None:
-        headers = _ScrapyTxHeaders(
-            {b"Host": [b"example.com"], **user_headers},
-            names={name.lower(): name for name in [b"Host", *user_headers]},
-        )
-        request = _ScrapyTxRequest(  # type: ignore[no-untyped-call]
-            b"GET", b"/", headers, None, persistent=persistent
-        )
-        transport = _FakeTransport()
-        request._writeHeaders(transport, te_or_cl)
-        assert transport.data == b"GET / HTTP/1.1\r\n" + expected + b"\r\n"
+        server = await _send({"headers": headers}, {"CONNECTION_KEEPALIVE_TIMEOUT": 0})
+        assert _header_lines(server)[:-1] == [expected]
 
-    def test_host_required(self) -> None:
-        request = _ScrapyTxRequest(  # type: ignore[no-untyped-call]
-            b"GET", b"/", _ScrapyTxHeaders(), None, persistent=True
+    @coroutine_test
+    async def test_user_transfer_encoding(self) -> None:
+        server = await _send(
+            {
+                "method": "POST",
+                "body": b"3\r\nabc\r\n0\r\n\r\n",
+                "headers": {"transfer-encoding": "chunked"},
+            }
         )
-        with pytest.raises(BadHeaders):
-            request._writeHeaders(_FakeTransport(), None)
+        assert server.request_header_names() == [b"transfer-encoding", b"Host"]
+
+    @coroutine_test
+    async def test_two_hosts(self, mockserver: MockServer) -> None:
+        request = Request(
+            mockserver.url("/"), headers={"Host": ["a.example", "b.example"]}
+        )
+        async with _get_dh() as dh:
+            with pytest.raises(RequestGenerationFailed) as exc_info:
+                await dh.download_request(request)
+        assert exc_info.value.reasons[0].check(BadHeaders)
