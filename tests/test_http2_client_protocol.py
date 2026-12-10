@@ -745,6 +745,19 @@ class TestHttps2ClientProtocol:
         await self._check_invalid_netloc(client, f"https://127.0.0.1:{port}")
 
     @deferred_f_from_coro_f
+    async def test_request_url_with_default_port(
+        self, server_port: int, client: H2ClientProtocol
+    ) -> None:
+        # A connection opened for https://localhost/ has a URI without a port,
+        # because Twisted's URI leaves out the default one. A request for the
+        # same host and port that spells the port out, such as
+        # https://localhost:443/, reuses that connection.
+        client.metadata["uri"] = URI.fromBytes(b"https://localhost/")
+        request = Request("https://localhost:443/status?n=200")
+        response = await make_request(client, request)
+        assert response.status == 200
+
+    @deferred_f_from_coro_f
     async def test_connection_stays_with_invalid_requests(
         self, server_port: int, client: H2ClientProtocol
     ):
