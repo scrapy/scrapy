@@ -220,12 +220,17 @@ class Stream:
     def check_request_url(self) -> bool:
         # Make sure that we are sending the request to the correct URL
         url = urlparse_cached(self._request)
-        return (
-            url.netloc == str(self._protocol.metadata["uri"].host, "utf-8")
-            or url.netloc == str(self._protocol.metadata["uri"].netloc, "utf-8")
-            or url.netloc
-            == f"{self._protocol.metadata['ip_address']}:{self._protocol.metadata['uri'].port}"
-        )
+        uri = self._protocol.metadata["uri"]
+        ip_address = self._protocol.metadata["ip_address"]
+        host = str(uri.host, "utf-8")
+        netloc = url.netloc
+        if netloc in (host, str(uri.netloc, "utf-8"), f"{ip_address}:{uri.port}"):
+            return True
+        # Twisted's URI drops the port from its netloc attribute when that port
+        # is the default one for the scheme, so a request URL that spells it out,
+        # e.g. https://example.com:443/, ends up here even though it refers to
+        # the same authority.
+        return netloc == f"{host}:{uri.port}"
 
     def _get_request_headers(self) -> list[tuple[bytes, bytes]]:
         url = urlparse_cached(self._request)
