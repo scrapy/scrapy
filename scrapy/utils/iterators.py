@@ -125,7 +125,10 @@ def csviter(
             stacklevel=2,
         )
 
-    lines = StringIO(_body_or_str(obj, unicode=True))
+    # A UTF-8 BOM at the start of the file would otherwise be part of the
+    # first header name, so it is dropped before the file is parsed.
+    text = _body_or_str(obj, unicode=True).removeprefix("\ufeff")
+    lines = StringIO(text)
 
     kwargs: dict[str, Any] = {}
     if delimiter:
