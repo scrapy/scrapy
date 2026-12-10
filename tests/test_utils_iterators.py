@@ -354,6 +354,17 @@ class TestUtilsCsv:
             assert all(isinstance(k, str) for k in result_row)
             assert all(isinstance(v, str) for v in result_row.values())
 
+    def test_csviter_utf8_bom(self):
+        # A UTF-8 BOM at the start of the file must not become part of the
+        # first column name.
+        body = b"\xef\xbb\xbfid,name\n1,alpha\n"
+        expected = [{"id": "1", "name": "alpha"}]
+
+        assert list(csviter(body)) == expected
+        assert list(csviter(body.decode("utf-8"))) == expected
+        response = TextResponse(url="http://example.com/", body=body)
+        assert list(csviter(response)) == expected
+
     def test_csviter_delimiter(self):
         body = get_testdata("feeds", "feed-sample3.csv").replace(b",", b"\t")
         response = TextResponse(url="http://example.com/", body=body)
