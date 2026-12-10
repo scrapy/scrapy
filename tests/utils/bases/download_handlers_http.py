@@ -2107,7 +2107,7 @@ class TestHttpProxyBase(ABC):
         with StallingProxy() as proxy:
             request = Request(
                 "https://example.com",
-                meta={"proxy": proxy.url, "download_timeout": 0.2},
+                meta={"proxy": proxy.url, "download_timeout": 2},
             )
             async with self.get_dh() as download_handler:
                 with pytest.raises(DownloadTimeoutError):
