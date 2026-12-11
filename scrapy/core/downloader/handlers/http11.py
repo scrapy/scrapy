@@ -237,15 +237,20 @@ class _ScrapyTxRequest(TxRequest):
     Based on twisted.web._newclient.Request._writeHeaders(). Headers that
     Twisted generates (Content-Length or Transfer-Encoding, Connection) are
     only written if the request headers do not set them already.
+
+    With plain Twisted headers instead of :class:`_ScrapyTxHeaders`, it writes
+    the header names as Twisted spells them, in the order Twisted keeps them.
     """
 
     def _writeHeaders(self, transport: ITransport, TEorCL: bytes | None) -> None:
-        headers = cast("_ScrapyTxHeaders", self.headers)
+        headers = self.headers
         if len(headers.getRawHeaders(b"Host", ())) != 1:
             raise BadHeaders("Exactly one Host header required")
+        names: dict[bytes, bytes] = getattr(headers, "_names", {})
+        order: tuple[bytes, ...] = getattr(headers, "_order", ())
 
         items: list[tuple[bytes, Sequence[bytes]]] = [
-            (headers._names.get(name.lower(), name), values)
+            (names.get(name.lower(), name), values)
             for name, values in headers.getAllRawHeaders()
         ]
         set_names = {name.lower() for name, _ in items}
@@ -268,7 +273,7 @@ class _ScrapyTxRequest(TxRequest):
                 ]
             )
         ]
-        for name, values in _sort_header_items(generated + items, headers._order):
+        for name, values in _sort_header_items(generated + items, order):
             lines.extend(name + b": " + value + b"\r\n" for value in values)
         lines.append(b"\r\n")
         transport.writeSequence(lines)

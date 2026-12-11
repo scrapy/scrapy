@@ -23,6 +23,7 @@ from twisted.python.failure import Failure
 from twisted.web._newclient import BadHeaders, RequestGenerationFailed, RequestNotSent
 from twisted.web._newclient import Request as TxClientRequest
 from twisted.web.client import URI, BrowserLikePolicyForHTTPS
+from twisted.web.http_headers import Headers as TxHeaders
 from zope.interface import implementer
 
 try:
@@ -38,7 +39,6 @@ from scrapy.core.downloader.handlers.http11 import (
     TunnelError,
     _ScrapyAgent,
     _ScrapyHTTP11ClientProtocol,
-    _ScrapyTxHeaders,
     _tunnel_request_data,
     _TunnelEndpoint,
     _TunnelingAgent,
@@ -606,7 +606,7 @@ class TestScrapyHTTP11ClientProtocol:
     @staticmethod
     def _get_request() -> TxClientRequest:
         return TxClientRequest(
-            b"GET", b"/", _ScrapyTxHeaders({b"host": [b"example.com"]}), None
+            b"GET", b"/", TxHeaders({b"host": [b"example.com"]}), None
         )
 
     def test_parser_is_limited(self) -> None:
@@ -638,6 +638,21 @@ class TestScrapyHTTP11ClientProtocol:
         assert failures[0].check(RequestNotSent)
         assert protocol._parser is parser
         assert vars(parser)["lineReceived"] is line_received
+
+
+def test_write_plain_twisted_headers() -> None:
+    protocol = _ScrapyHTTP11ClientProtocol(lambda _: None, 64 * 1024, 32 * 1024)
+    transport = StringTransport()
+    protocol.makeConnection(transport)  # type: ignore[no-untyped-call]
+    headers = TxHeaders({b"x-api-KEY": [b"1"], b"host": [b"example.com"]})
+    protocol.request(TxClientRequest(b"GET", b"/", headers, None))
+    assert transport.value() == (
+        b"GET / HTTP/1.1\r\n"
+        b"Connection: close\r\n"
+        b"X-Api-Key: 1\r\n"
+        b"Host: example.com\r\n"
+        b"\r\n"
+    )
 
 
 class _CannedConnectProxy(Protocol):
