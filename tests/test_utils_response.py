@@ -16,6 +16,7 @@ from scrapy.utils.misc import load_object
 from scrapy.utils.response import (
     _get_encoding_or_mime_type_from_headers,
     _get_response_class_from_mime_type,
+    _remove_html_comments,
     get_base_url,
     get_meta_refresh,
     get_response_class,
@@ -924,6 +925,18 @@ def test_response_status_message():
     assert response_status_message(404) == "404 Not Found"
     assert response_status_message(429) == "429 Too Many Requests"
     assert response_status_message(573) == "573 Unknown Status"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b"<p>text</p>", b"<p>text</p>"),
+        (b"a<!-- first -->b<!-- second -->c", b"abc"),
+        (b"before<!-- unfinished", b"before"),
+    ],
+)
+def test_remove_html_comments(body: bytes, expected: bytes) -> None:
+    assert _remove_html_comments(body) == expected
 
 
 @pytest.mark.parametrize(
