@@ -296,6 +296,16 @@ class TestCurlToRequestKwargs:
         }
         self._test_command(curl_command, expected_result)
 
+    @pytest.mark.parametrize("flag", ["-d", "--data", "--data-raw"])
+    def test_post_empty_data(self, flag):
+        curl_command = f"curl 'https://example.com/' {flag} ''"
+        expected_result = {
+            "method": "POST",
+            "url": "https://example.com/",
+            "body": "",
+        }
+        self._test_command(curl_command, expected_result)
+
     @pytest.mark.parametrize(
         ("data", "body"),
         [
