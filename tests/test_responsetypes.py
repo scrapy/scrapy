@@ -283,6 +283,7 @@ def test_from_headers(source: dict[str, list[str]], cls: type[Response]) -> None
             Response,
             id="content-disposition-and-url",
         ),
+        pytest.param({"filename": "file.xml"}, XmlResponse, id="filename"),
     ],
 )
 def test_from_args(source: dict[str, Any], cls: type[Response]) -> None:
