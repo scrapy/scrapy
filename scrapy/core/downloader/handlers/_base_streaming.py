@@ -31,7 +31,6 @@ from scrapy.exceptions import (
     ResponseDataLossError,
 )
 from scrapy.http import Headers
-from scrapy.http.headers import _sort_header_items
 from scrapy.utils._download_handlers import (
     check_stop_download,
     get_dataloss_msg,
@@ -40,6 +39,7 @@ from scrapy.utils._download_handlers import (
     get_warnsize_msg,
     make_response,
     normalize_bind_address,
+    sort_header_items,
 )
 from scrapy.utils.asyncio import is_asyncio_available
 
@@ -314,7 +314,7 @@ class BaseStreamingDownloadHandler(BaseHttpDownloadHandler, Generic[_ResponseT])
         headers.pop(b"Proxy-Authorization", None)
         if order := self._get_header_order(request):
             headers = Headers(
-                _sort_header_items(headers.items(), order),
+                sort_header_items(headers.items(), order),
                 encoding=headers.encoding,
             )
         return headers

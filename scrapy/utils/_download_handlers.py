@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from http.cookiejar import CookieJar
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from twisted.internet.defer import CancelledError
 from twisted.internet.error import ConnectionRefusedError as TxConnectionRefusedError
@@ -31,7 +31,7 @@ from scrapy.utils.python import to_bytes
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Sequence
     from http.client import HTTPResponse
     from http.cookiejar import Cookie
     from ipaddress import IPv4Address, IPv6Address
@@ -236,3 +236,23 @@ def get_header_order(request: Request, default: tuple[bytes, ...]) -> tuple[byte
     if order is None:
         return default
     return normalize_header_order(order)
+
+
+_T = TypeVar("_T")
+
+
+def sort_header_items(
+    items: Iterable[tuple[bytes, _T]], order: Sequence[bytes]
+) -> list[tuple[bytes, _T]]:
+    """Sort ``(name, value)`` pairs so that names in *order* come first, in
+    that order, and other names follow in their original order.
+
+    Names are matched case-insensitively. *order* must be lowercase.
+    """
+    if not order:
+        return list(items)
+    rank: dict[bytes, int] = {}
+    for i, name in enumerate(order):
+        rank.setdefault(name, i)
+    unlisted = len(rank)
+    return sorted(items, key=lambda item: rank.get(item[0].lower(), unlisted))

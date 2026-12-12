@@ -494,7 +494,7 @@ class TestHttpBase(ABC):
     async def test_wire_header_order_setting(self) -> None:
         names = await self._sent_header_names(
             [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
-            settings_dict={"REQUEST_HEADER_ORDER": ["x-c", "X-A"]},
+            settings_dict={"REQUEST_HEADER_ORDER": ["x-c", "X-D", "X-A", "X-C"]},
         )
         assert names == [b"X-C", b"X-A", b"X-B"]
 

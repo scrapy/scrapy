@@ -18,7 +18,7 @@ from scrapy.exceptions import (
     ResponseDataLossError,
     StopDownload,
 )
-from scrapy.http.headers import Headers, _sort_header_items
+from scrapy.http.headers import Headers
 from scrapy.utils._download_handlers import (
     check_stop_download,
     get_header_order,
@@ -27,6 +27,7 @@ from scrapy.utils._download_handlers import (
     get_warnsize,
     get_warnsize_msg,
     make_response,
+    sort_header_items,
 )
 from scrapy.utils.httpobj import urlparse_cached
 
@@ -271,7 +272,7 @@ class Stream:
         order = get_header_order(
             self._request, self._protocol.metadata["default_header_order"]
         )
-        headers += _sort_header_items(regular_headers, order)
+        headers += sort_header_items(regular_headers, order)
         return headers
 
     def initiate_request(self) -> None:

@@ -61,7 +61,6 @@ from scrapy.exceptions import (
     StopDownload,
 )
 from scrapy.http import Headers, Response
-from scrapy.http.headers import _sort_header_items
 from scrapy.utils._download_handlers import (
     check_stop_download,
     get_dataloss_msg,
@@ -73,6 +72,7 @@ from scrapy.utils._download_handlers import (
     get_warnsize_msg,
     make_response,
     normalize_bind_address,
+    sort_header_items,
     wrap_twisted_exceptions,
 )
 from scrapy.utils._ssl import _log_ssl_conn_debug_info
@@ -273,7 +273,7 @@ class _ScrapyTxRequest(TxRequest):
                 ]
             )
         ]
-        for name, values in _sort_header_items(generated + items, order):
+        for name, values in sort_header_items(generated + items, order):
             lines.extend(name + b": " + value + b"\r\n" for value in values)
         lines.append(b"\r\n")
         transport.writeSequence(lines)
