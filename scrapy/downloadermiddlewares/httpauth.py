@@ -32,10 +32,14 @@ _DEFAULT_PORTS = {
 def _origin(request: Request) -> str:
     parsed_url = urlparse_cached(request)
     scheme = parsed_url.scheme
+    hostname = parsed_url.hostname or ""
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
+    port = parsed_url.port
     netloc = (
-        parsed_url.netloc
-        if parsed_url.port != _DEFAULT_PORTS[scheme]
-        else parsed_url.hostname
+        f"{hostname}:{port}"
+        if port is not None and port != _DEFAULT_PORTS.get(scheme)
+        else hostname
     )
     return f"{scheme}://{netloc}"
 
