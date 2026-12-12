@@ -855,7 +855,7 @@ class TestWireHeaders:
                 "url": "http://example.com/path",
                 "headers": [("x-b", "2"), ("X-A", "1")],
                 "meta": {
-                    "header_order": ["X-A"],
+                    "request_header_order": ["X-A"],
                     "proxy_headers": {"x-PROXY-id": "3"},
                 },
             },

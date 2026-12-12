@@ -830,7 +830,6 @@ Those are:
 * :reqmeta:`ftp_user`
 * :reqmeta:`give_up_log_level`
 * :reqmeta:`handle_http_codes`
-* :reqmeta:`header_order`
 * :reqmeta:`http_auth_domain`
 * :reqmeta:`http_pass`
 * :reqmeta:`http_user`
@@ -846,6 +845,7 @@ Those are:
 * :reqmeta:`redirect_ttl`
 * :reqmeta:`redirect_urls`
 * :reqmeta:`referrer_policy`
+* :reqmeta:`request_header_order`
 * :reqmeta:`retry_times`
 * :reqmeta:`rule`
 * :reqmeta:`skip_dupefilter_once`
@@ -1024,30 +1024,6 @@ give_up_log_level
 :ref:`Logging level <levels>` used for the message logged when a request
 exceeds its retries. See :setting:`RETRY_GIVE_UP_LOG_LEVEL` for details.
 
-.. reqmeta:: header_order
-
-header_order
-------------
-
-.. versionadded:: VERSION
-
-The order in which to send the request headers, as a list of header names.
-Overrides :setting:`REQUEST_HEADER_ORDER`, see that setting for details.
-
-For example:
-
-.. code-block:: python
-
-    Request(
-        "https://example.com",
-        headers={"x-api-key": "..."},
-        meta={"header_order": ["Host", "x-api-key", "User-Agent"]},
-    )
-
-Set it to an empty list to send headers in the order they have in
-:attr:`Request.headers <scrapy.Request.headers>`, ignoring
-:setting:`REQUEST_HEADER_ORDER`.
-
 .. reqmeta:: http_auth_domain
 
 http_auth_domain
@@ -1134,6 +1110,30 @@ the proxy to consume them instead of passing them on to the target server.
     :class:`~scrapy.core.downloader.handlers._httpx.HttpxDownloadHandler` and
     :class:`~scrapy.core.downloader.handlers._aiohttp.AiohttpDownloadHandler`
     support it for HTTP and HTTPS proxies.
+
+.. reqmeta:: request_header_order
+
+request_header_order
+--------------------
+
+.. versionadded:: VERSION
+
+The order in which to send the request headers, as a list of header names.
+Overrides :setting:`REQUEST_HEADER_ORDER`, see that setting for details.
+
+For example:
+
+.. code-block:: python
+
+    Request(
+        "https://example.com",
+        headers={"x-api-key": "..."},
+        meta={"request_header_order": ["Host", "x-api-key", "User-Agent"]},
+    )
+
+Set it to an empty list to send headers in the order they have in
+:attr:`Request.headers <scrapy.Request.headers>`, ignoring
+:setting:`REQUEST_HEADER_ORDER`.
 
 .. reqmeta:: skip_dupefilter_once
 

@@ -503,7 +503,7 @@ class TestHttpBase(ABC):
         names = await self._sent_header_names(
             [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
             settings_dict={"REQUEST_HEADER_ORDER": ["X-C"]},
-            meta={"header_order": ["X-B"]},
+            meta={"request_header_order": ["X-B"]},
         )
         assert names == [b"X-B", b"X-A", b"X-C"]
 
@@ -512,7 +512,7 @@ class TestHttpBase(ABC):
         names = await self._sent_header_names(
             [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
             settings_dict={"REQUEST_HEADER_ORDER": ["X-C"]},
-            meta={"header_order": []},
+            meta={"request_header_order": []},
         )
         assert names == [b"X-A", b"X-B", b"X-C"]
 

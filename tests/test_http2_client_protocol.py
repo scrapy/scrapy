@@ -856,7 +856,7 @@ class TestHttps2ClientProtocol:
         self, server_port: int, client: H2ClientProtocol
     ) -> None:
         order = await self._received_header_order(
-            server_port, client, {"header_order": ["x-b"]}
+            server_port, client, {"request_header_order": ["x-b"]}
         )
         assert order == ["x-b", "content-length", "x-a", "x-c"]
 

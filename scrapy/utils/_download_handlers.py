@@ -231,8 +231,8 @@ def normalize_header_order(names: Iterable[str | bytes]) -> tuple[bytes, ...]:
 
 def get_header_order(request: Request, default: tuple[bytes, ...]) -> tuple[bytes, ...]:
     """Return the lowercase header order for *request*: its
-    :reqmeta:`header_order` if set, else *default*."""
-    order = request.meta.get("header_order")
+    :reqmeta:`request_header_order` if set, else *default*."""
+    order = request.meta.get("request_header_order")
     if order is None:
         return default
     return normalize_header_order(order)

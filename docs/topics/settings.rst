@@ -2245,8 +2245,8 @@ For example:
 
     REQUEST_HEADER_ORDER = ["Host", "User-Agent", "Accept", "Accept-Language"]
 
-Set the :reqmeta:`header_order` request meta key to override this setting for
-a specific request.
+Set the :reqmeta:`request_header_order` request meta key to override this
+setting for a specific request.
 
 Download handlers also generate some headers, like ``Host``. See :ref:`where
 each handler puts them <generated-headers>`.
