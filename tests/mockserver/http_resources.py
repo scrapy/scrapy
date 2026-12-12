@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import itertools
 import json
 import random
 from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, TypeVar, cast
@@ -11,7 +12,7 @@ from twisted.web import resource, server
 from twisted.web.server import NOT_DONE_YET
 from twisted.web.util import Redirect, redirectTo
 
-from scrapy.utils.python import to_bytes, to_unicode
+from tests import get_testdata
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -33,6 +34,7 @@ def getarg(
     default: Any = None,
     type_: Callable[[bytes], Any] | None = None,
 ) -> Any:
+    assert request.args is not None
     if name in request.args:
         value = request.args[name][0]
         if type_ is not None:
@@ -100,7 +102,7 @@ class ClientIPResource(BaseResource):
         client_address = request.getClientAddress()
         if client_address is None or client_address.host is None:
             return b""
-        return to_bytes(client_address.host)
+        return cast("bytes", client_address.host.encode())
 
 
 class PayloadResource(BaseResource):
@@ -162,14 +164,36 @@ class Follow(LeafResource):
 
     def renderRequest(self, request: Request, nlist: Sequence[int]) -> None:
         s = """<html> <head></head> <body>"""
+        assert request.args is not None
         args = request.args.copy()
         for nl in nlist:
-            args[b"n"] = [to_bytes(str(nl))]
+            args[b"n"] = [str(nl).encode()]
             argstr = urlencode(args, doseq=True)
             s += f"<a href='/follow?{argstr}'>follow {nl}</a><br>"
         s += """</body>"""
-        request.write(to_bytes(s))
+        request.write(s.encode())
         request.finish()
+
+
+class Books(LeafResource):
+    """Serve a saved snapshot of two pages of https://books.toscrape.com/.
+
+    Any path directly under this resource, e.g. :file:`/books/1/`, gets the
+    saved listing page, and any path below it, which is where the relative
+    links of that page point, gets the saved book page. Listing paths are
+    interchangeable, so that a crawl can reach the same pair of pages under as
+    many distinct URLs as it needs.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._listing = get_testdata("books", "listing.html")
+        self._book = get_testdata("books", "book.html")
+
+    def render(self, request: Request) -> bytes:
+        assert request.postpath is not None
+        request.setHeader(b"Content-Type", b"text/html; charset=utf-8")
+        return self._book if b"catalogue" in request.postpath else self._listing
 
 
 class Delay(LeafResource):
@@ -183,8 +207,28 @@ class Delay(LeafResource):
         return NOT_DONE_YET
 
     def _delayedRender(self, request: Request, n: float) -> None:
-        request.write(to_bytes(f"Response delayed for {n:.3f} seconds\n"))
+        request.write(f"Response delayed for {n:.3f} seconds\n".encode())
         request.finish()
+
+
+class Trickle(LeafResource):
+    """Send a body of *n* bytes one byte at a time, one every *interval*
+    seconds."""
+
+    def render_GET(self, request: Request) -> int:
+        n = getarg(request, b"n", 10, type_=int)
+        interval = getarg(request, b"interval", 0.1, type_=float)
+        self._write(request, n, interval)
+        return NOT_DONE_YET
+
+    def _write(self, request: Request, remaining: int, interval: float) -> None:
+        request.write(b"x")
+        if remaining == 1:
+            request.finish()
+            return
+        self.deferRequest(
+            request, interval, self._write, request, remaining - 1, interval
+        )
 
 
 class Status(LeafResource):
@@ -249,12 +293,14 @@ class Echo(LeafResource):
         assert request.content
         output = {
             "headers": {
-                to_unicode(k): [to_unicode(v) for v in vs]
+                k.decode(errors="surrogateescape"): [
+                    v.decode(errors="surrogateescape") for v in vs
+                ]
                 for k, vs in request.requestHeaders.getAllRawHeaders()
             },
-            "body": to_unicode(request.content.read()),
+            "body": request.content.read().decode(),
         }
-        return to_bytes(json.dumps(output))
+        return json.dumps(output).encode()
 
     render_POST = render_GET
 
@@ -268,6 +314,16 @@ class RedirectTo(LeafResource):
         # provides the IRequest interface.
         redirectTo(goto, request)  # type: ignore[arg-type]
         return b"redirecting..."
+
+
+class Created(LeafResource):
+    """Emulate a server that creates a resource on the fly, reporting it with an
+    empty 201 response that points at the created resource through Location."""
+
+    def render(self, request: Request) -> bytes:
+        request.setResponseCode(201)
+        request.setHeader(b"Location", getarg(request, b"goto", b"/"))
+        return b""
 
 
 class Partial(LeafResource):
@@ -396,6 +452,20 @@ class DuplicateHeaderResource(BaseResource):
         return b""
 
 
+class LargeHeadersResource(BaseResource):
+    """Return a response with ``count`` headers whose values are ``size`` bytes
+    long each."""
+
+    def render(self, request: Request) -> bytes:
+        size = getarg(request, b"size", 100, type_=int)
+        count = getarg(request, b"count", 1, type_=int)
+        for index in range(count):
+            request.responseHeaders.setRawHeaders(
+                f"X-Large-{index}".encode(), [b"a" * size]
+            )
+        return b""
+
+
 class UriResource(BaseResource):
     """Return the full uri that was requested"""
 
@@ -414,20 +484,26 @@ class UriResource(BaseResource):
 
 
 class ResponseHeadersResource(BaseResource):
-    """Return a response with headers set from the JSON request body"""
+    """Return a response with headers set from the JSON request body, and the
+    status code set from the *n* URL parameter, 200 by default."""
 
     def render(self, request: Request) -> bytes:
         assert request.content
         body = json.loads(request.content.read().decode())
+        request.setResponseCode(getarg(request, b"n", 200, type_=int))
         for header_name, header_value in body.items():
-            request.responseHeaders.setRawHeaders(header_name, [header_value])
-        return json.dumps(body).encode("utf-8")
+            # surrogateescape lets tests send bytes that are not valid UTF-8
+            request.responseHeaders.setRawHeaders(
+                header_name, [header_value.encode("utf-8", "surrogateescape")]
+            )
+        return json.dumps(body).encode()
 
 
 class Compress(BaseResource):
     """Compress the data sent in the request url params and set Content-Encoding header"""
 
     def render(self, request: Request) -> bytes:
+        assert request.args is not None
         data = request.args[b"data"][0]
 
         accept_encoding_header = request.getHeader(b"accept-encoding")
@@ -446,11 +522,44 @@ class SetCookie(BaseResource):
     """Return a response with a Set-Cookie header for each request url parameter"""
 
     def render(self, request: Request) -> bytes:
+        assert request.args is not None
         for cookie_name, cookie_values in request.args.items():
             for cookie_value in cookie_values:
                 cookie = (cookie_name.decode() + "=" + cookie_value.decode()).encode()
                 request.setHeader(b"Set-Cookie", cookie)
         return b""
+
+
+_connection_ids = itertools.count()
+
+
+class ConnectionId(LeafResource):
+    """Return the identifier of the connection serving the request, after the
+    number of seconds given in the ``delay`` argument.
+
+    Two responses carrying the same identifier were served over the same
+    connection, which lets tests tell connection reuse from reconnection.
+    """
+
+    def render_GET(self, request: Request) -> int | bytes:
+        delay = getarg(request, b"delay", 0, type_=float)
+        if not delay:
+            return self._connection_id(request)
+        self.deferRequest(request, delay, self._delayedRender, request)
+        return NOT_DONE_YET
+
+    def _delayedRender(self, request: Request) -> None:
+        request.write(self._connection_id(request))
+        request.finish()
+
+    @staticmethod
+    def _connection_id(request: Request) -> bytes:
+        # under HTTP/2 the channel of a request is its stream, so the
+        # connection has to be reached through it
+        channel: Any = getattr(request.channel, "_conn", request.channel)
+        if not hasattr(channel, "_mockserver_connection_id"):
+            channel._mockserver_connection_id = next(_connection_ids)
+        return str(channel._mockserver_connection_id).encode()
 
 
 def _h2_connection(request: Request) -> H2Connection:

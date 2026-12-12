@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import warnings
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, Self, cast
 
+from formerly import deprecated_class
 from OpenSSL import SSL
 from twisted.internet.ssl import (
     AcceptableCiphers,
@@ -22,23 +23,28 @@ from scrapy.core.downloader.tls import (
 )
 from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.utils._deps_compat import TWISTED_TLS_NEW_IMPL
-from scrapy.utils.deprecate import create_deprecated_class
-from scrapy.utils.misc import build_from_crawler, load_object
-from scrapy.utils.ssl import (
+from scrapy.utils._ssl import (
     _get_cert_options_version_kwargs,
     _get_keylog_filename,
     _get_tls_version_limits,
     _set_keylog_callback,
 )
+from scrapy.utils.misc import build_from_crawler, load_object
 
 if TYPE_CHECKING:
     from twisted.internet._sslverify import ClientTLSOptions
-
-    # typing.Self requires Python 3.11
-    from typing_extensions import Self
+    from twisted.internet.interfaces import IOpenSSLClientConnectionCreator
 
     from scrapy.crawler import Crawler
     from scrapy.settings import BaseSettings
+
+
+class _PolicyForHTTPS(Protocol):
+    """:class:`~twisted.web.iweb.IPolicyForHTTPS` for type checkers."""
+
+    def creatorForNetloc(
+        self, hostname: bytes, port: int
+    ) -> IOpenSSLClientConnectionCreator: ...
 
 
 @implementer(IPolicyForHTTPS)
@@ -177,11 +183,12 @@ def _get_creator_context(creator: Any) -> SSL.Context:
     return cast("SSL.Context", creator._ctx)
 
 
-ScrapyClientContextFactory = create_deprecated_class(
+ScrapyClientContextFactory = deprecated_class(
     "ScrapyClientContextFactory",
     _ScrapyClientContextFactory,
-    subclass_warn_message="{old} is deprecated.",
-    instance_warn_message="{cls} is deprecated.",
+    category=ScrapyDeprecationWarning,
+    subclass_message="{old} is deprecated.",
+    instance_message="{cls} is deprecated.",
 )
 
 
@@ -247,8 +254,10 @@ class _AcceptableProtocolsContextFactory:
     # When we drop DOWNLOADER_CLIENTCONTEXTFACTORY it looks like we can replace
     # all of this with _ScrapyClientContextFactory.acceptableProtocols.
 
-    def __init__(self, context_factory: Any, acceptable_protocols: list[bytes]):
-        self._wrapped_context_factory: Any = context_factory
+    def __init__(
+        self, context_factory: _PolicyForHTTPS, acceptable_protocols: list[bytes]
+    ):
+        self._wrapped_context_factory: _PolicyForHTTPS = context_factory
         self._acceptable_protocols: list[bytes] = acceptable_protocols
 
     def creatorForNetloc(self, hostname: bytes, port: int) -> ClientTLSOptions:
@@ -256,19 +265,18 @@ class _AcceptableProtocolsContextFactory:
             hostname, port
         )
         if not TWISTED_TLS_NEW_IMPL:
-            from twisted.internet._sslverify import (  # type: ignore[attr-defined]  # noqa: PLC0415  # pylint: disable=no-name-in-module
-                _setAcceptableProtocols,
-            )
+            from twisted.internet._sslverify import _setAcceptableProtocols  # type: ignore[attr-defined]  # noqa: PLC0415  # pylint: disable=no-name-in-module
 
             _setAcceptableProtocols(options._ctx, self._acceptable_protocols)  # type: ignore[attr-defined]
         return options
 
 
-AcceptableProtocolsContextFactory = create_deprecated_class(
+AcceptableProtocolsContextFactory = deprecated_class(
     "AcceptableProtocolsContextFactory",
     _AcceptableProtocolsContextFactory,
-    subclass_warn_message="{old} is deprecated.",
-    instance_warn_message="{cls} is deprecated.",
+    category=ScrapyDeprecationWarning,
+    subclass_message="{old} is deprecated.",
+    instance_message="{cls} is deprecated.",
 )
 
 
@@ -285,7 +293,7 @@ class _ScrapyCertificateOptions(CertificateOptions):
         return ctx
 
 
-def _load_context_factory_from_settings(crawler: Crawler) -> IPolicyForHTTPS:
+def _load_context_factory_from_settings(crawler: Crawler) -> _PolicyForHTTPS:
     """Create an instance of :setting:`DOWNLOADER_CLIENTCONTEXTFACTORY`.
 
     Also passes values of other relevant settings to the factory class.
@@ -311,14 +319,7 @@ def _load_context_factory_from_settings(crawler: Crawler) -> IPolicyForHTTPS:
         context_factory_cls = load_object(
             crawler.settings["DOWNLOADER_CLIENTCONTEXTFACTORY"]
         )
-    return cast(
-        "IPolicyForHTTPS",
-        build_from_crawler(
-            context_factory_cls,
-            crawler,
-            method=tls_method,
-        ),
-    )
+    return build_from_crawler(context_factory_cls, crawler, method=tls_method)
 
 
 def load_context_factory_from_settings(
@@ -329,4 +330,4 @@ def load_context_factory_from_settings(
         ScrapyDeprecationWarning,
         stacklevel=2,
     )
-    return _load_context_factory_from_settings(crawler)
+    return cast("IPolicyForHTTPS", _load_context_factory_from_settings(crawler))

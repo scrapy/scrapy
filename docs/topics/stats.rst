@@ -5,10 +5,11 @@ Stats Collection
 ================
 
 Scrapy provides a convenient facility for collecting stats in the form of
-key/values, where values are often counters. The facility is called the Stats
-Collector, and can be accessed through the :attr:`~scrapy.crawler.Crawler.stats`
-attribute of the :ref:`topics-api-crawler`, as illustrated by the examples in
-the :ref:`topics-stats-usecases` section below.
+key/value pairs, where values are often counters. The facility is called the
+Stats Collector, and can be accessed through the
+:attr:`~scrapy.crawler.Crawler.stats` attribute of the
+:ref:`topics-api-crawler`, as illustrated by the examples in the
+:ref:`topics-stats-usecases` section below.
 
 The Stats Collector API is always available, so you can always use it (to
 increment or set new stat keys), regardless
@@ -19,7 +20,7 @@ collecting stats in your spider, Scrapy extension, or whatever code you're
 using the Stats Collector from.
 
 Another feature of the Stats Collector is that it's very efficient (when
-enabled) and extremely efficient (almost unnoticeable) when disabled.
+enabled) and almost unnoticeable when disabled.
 
 See :ref:`topics-stats-reference` below for the stats that Scrapy sets.
 
@@ -29,7 +30,7 @@ Common Stats Collector uses
 ===========================
 
 Access the stats collector through the :attr:`~scrapy.crawler.Crawler.stats`
-attribute. Here is an example of an extension that access stats:
+attribute. Here is an example of an extension that accesses stats:
 
 .. code-block:: python
 
@@ -81,12 +82,25 @@ Get all stats:
     >>> stats.get_stats()
     {'custom_count': 1, 'start_time': datetime.datetime(2009, 7, 14, 21, 47, 28, 977139)}
 
+Stats collectors that subclass :class:`StatsCollector`, like the built-in ones,
+are also :class:`mutable mappings <collections.abc.MutableMapping>` of stats:
+
+.. versionadded:: 2.20.0
+
+.. code-block:: python
+
+    stats["hostname"] = socket.gethostname()
+    hostname = stats.get("hostname")
+
+As with a :class:`dict`, ``stats[key]`` raises :exc:`KeyError` for a missing
+stat, and with :class:`DummyStatsCollector` every stat is missing.
+
 .. skip: end
 
 Available Stats Collectors
 ==========================
 
-.. currentmodule:: scrapy.statscollectors
+.. module:: scrapy.statscollectors
 
 Besides the basic :class:`StatsCollector` there are other Stats Collectors
 available in Scrapy which extend the basic Stats Collector. You can select
@@ -304,6 +318,10 @@ one per actual value of the placeholder.
 
     -   ``memusage_exceeded``: see :setting:`MEMUSAGE_LIMIT_MB`.
 
+    -   ``robotstxt_denied``: no :ref:`start request <start-requests>` could be
+        crawled, and robots.txt rules denied at least one of them, see
+        :class:`~scrapy.downloadermiddlewares.robotstxt.RobotsTxtMiddleware`.
+
     -   ``shutdown``: the crawl was interrupted, e.g. by a system signal such
         as ``SIGINT`` (:kbd:`Ctrl-C`).
 
@@ -313,6 +331,18 @@ one per actual value of the placeholder.
 
     Third-party components and your own code may use any other reason, e.g. by
     raising :exc:`~scrapy.exceptions.CloseSpider` with it.
+
+    Set by :class:`~scrapy.extensions.corestats.CoreStats`.
+
+.. stat:: finish_reason_error
+
+``finish_reason_error``
+    Boolean indicating whether :stat:`finish_reason` denotes a failed crawl.
+    It matches the *error* argument of the :signal:`spider_closed` signal, and
+    :ref:`commands <topics-commands>` such as :command:`crawl` use it to
+    decide their process exit code.
+
+    .. versionadded:: 2.20.0
 
     Set by :class:`~scrapy.extensions.corestats.CoreStats`.
 
@@ -415,6 +445,16 @@ one per actual value of the placeholder.
     Every response considered for caching is counted either here or in
     :stat:`httpcache/store`, so ``httpcache/store + httpcache/uncacheable``
     equals ``httpcache/firsthand + httpcache/invalidate``.
+
+    Set by :class:`~scrapy.downloadermiddlewares.httpcache.HttpCacheMiddleware`.
+
+.. stat:: httpcache/wait
+
+``httpcache/wait``
+    Number of requests that waited for a concurrent request for the same
+    resource to finish downloading.
+
+    .. versionadded:: 2.20.0
 
     Set by :class:`~scrapy.downloadermiddlewares.httpcache.HttpCacheMiddleware`.
 
@@ -570,6 +610,24 @@ one per actual value of the placeholder.
 
     Set by :class:`~scrapy.downloadermiddlewares.offsite.OffsiteMiddleware`.
 
+.. stat:: request_backout_seconds/concurrency
+
+``request_backout_seconds/concurrency``
+    Seconds during which sending requests to the downloader was paused because
+    :setting:`CONCURRENT_REQUESTS` was reached.
+
+.. stat:: request_backout_seconds/response_max_active_size
+
+``request_backout_seconds/response_max_active_size``
+    Seconds during which sending requests from the scheduler to the downloader
+    was paused because :setting:`RESPONSE_MAX_ACTIVE_SIZE` was reached.
+
+.. stat:: request_backout_seconds/total
+
+``request_backout_seconds/total``
+    Seconds during which sending requests to the downloader was paused, for
+    any of the reasons above.
+
 .. stat:: request_depth_count/{depth}
 
 ``request_depth_count/{depth}``
@@ -585,6 +643,12 @@ one per actual value of the placeholder.
     Maximum depth reached.
 
     Set by :class:`~scrapy.spidermiddlewares.depth.DepthMiddleware`.
+
+.. stat:: response_max_active_size/bypass_count
+
+``response_max_active_size/bypass_count``
+    Number of requests that were downloaded despite
+    :setting:`RESPONSE_MAX_ACTIVE_SIZE`, to keep the crawl from stalling.
 
 .. stat:: response_received_count
 
@@ -663,8 +727,8 @@ one per actual value of the placeholder.
 .. stat:: robotstxt/request_count
 
 ``robotstxt/request_count``
-    Number of ``robots.txt`` files requested, i.e. 1 per network location for
-    which at least 1 request was sent.
+    Number of :file:`robots.txt` files requested, i.e. 1 per scheme and
+    network location for which at least 1 request was sent.
 
     Set by
     :class:`~scrapy.downloadermiddlewares.robotstxt.RobotsTxtMiddleware`.

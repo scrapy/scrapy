@@ -118,7 +118,7 @@ My Scrapy crawler has memory leaks. What can I do?
 
 See :ref:`topics-leaks`.
 
-Also, Python has a builtin memory leak issue which is described in
+Also, Python has a built-in memory leak issue which is described in
 :ref:`topics-leaks-without-leaks`.
 
 How can I make Scrapy consume less memory?
@@ -136,8 +136,8 @@ middleware with a :ref:`custom downloader middleware
 <topics-downloader-middleware-custom>` that requires less memory. For example:
 
 -   If your domain names are similar enough, use your own regular expression
-    instead of joining the strings in :attr:`~scrapy.Spider.allowed_domains` into
-    a complex regular expression.
+    instead of joining the strings in :attr:`~scrapy.Spider.allowed_domains`
+    into a complex regular expression.
 
 -   If you can meet the installation requirements, use pyre2_ instead of
     Python’s re_ to compile your URL-filtering regular expression. See
@@ -164,6 +164,11 @@ Can I use Basic HTTP Authentication in my spiders?
 --------------------------------------------------
 
 Yes, see :class:`~scrapy.downloadermiddlewares.httpauth.HttpAuthMiddleware`.
+
+Can I sign my requests with OAuth?
+----------------------------------
+
+Yes, see :ref:`mw-oauth`.
 
 Why does Scrapy download pages in English instead of my native language?
 ------------------------------------------------------------------------
@@ -242,6 +247,10 @@ often, more useful than plain old ``pdb.set_trace()``.
 
 For more info see :ref:`topics-shell-inspect-response`.
 
+You can also :ref:`connect to live crawls <connect-live-crawl>`, which is the
+best way to debug running spiders without adding breakpoints to their code in
+advance.
+
 Simplest way to dump all my scraped items into a JSON/CSV/XML file?
 -------------------------------------------------------------------
 
@@ -276,8 +285,8 @@ Parsing big feeds with XPath selectors can be problematic since they need to
 build the DOM of the entire feed in memory, and this can be quite slow and
 consume a lot of memory.
 
-In order to avoid parsing all the entire feed at once in memory, you can use
-the :func:`~scrapy.utils.iterators.xmliter_lxml` and
+In order to avoid parsing the entire feed at once in memory, you can use the
+:func:`~scrapy.utils.iterators.xmliter_lxml` and
 :func:`~scrapy.utils.iterators.csviter` functions. In fact, this is what
 :class:`~scrapy.spiders.XMLFeedSpider` and
 :class:`~scrapy.spiders.CSVFeedSpider` use.
@@ -314,8 +323,8 @@ Should I use spider arguments or settings to configure my spider?
 -----------------------------------------------------------------
 
 Both :ref:`spider arguments <spiderargs>` and :ref:`settings <topics-settings>`
-can be used to configure your spider. There is no strict rule that mandates to
-use one or the other, but settings are more suited for parameters that, once
+can be used to configure your spider. There is no strict rule that mandates
+using one or the other, but settings are more suited for parameters that, once
 set, don't change much, while spider arguments are meant to change more often,
 even on each spider run and sometimes are required for the spider to run at all
 (for example, to set the start url of a spider).
@@ -379,8 +388,7 @@ How to deal with ``<class 'ValueError'>: filedescriptor out of range in select()
 
 This issue `has been reported`_ to appear when running broad crawls in macOS, where the default
 Twisted reactor was :class:`twisted.internet.selectreactor.SelectReactor` at that time.
-If you have switched to this reactor using the :setting:`TWISTED_REACTOR` setting you can switch
-to a different one in the same way.
+If you are using this reactor explicitly, switch to the default one.
 
 
 .. _faq-stop-response-download:
@@ -411,6 +419,23 @@ How can I make a blank request?
 In this case, the URL is set to a data URI scheme. Data URLs allow you to include data
 inline within web pages, similar to external resources. The "data:" scheme with an empty
 content (",") essentially creates a request to a data URL without any specific content.
+
+
+.. _faq-too-many-open-files:
+
+I get ``too many file descriptors in select()`` or ``Too many open files``
+--------------------------------------------------------------------------
+
+The crawl is opening more sockets than the system allows. On Windows
+:func:`select.select` handles at most 512 sockets; elsewhere the ceiling is the
+maximum number of open files allowed for the process, which sockets, log files
+and feed exports all count towards.
+
+Lower :setting:`CONCURRENT_CONNECTIONS_PER_HANDLER`, keeping in mind that every
+:ref:`download handler <topics-download-handlers>` applies it on its own, so a
+crawl of both ``http://`` and ``https://`` URLs can open twice as many
+connections. Raising the limit of the operating system works as well on
+platforms other than Windows.
 
 
 Running ``runspider`` I get ``error: No spider found in file: <filename>``

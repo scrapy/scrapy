@@ -40,9 +40,11 @@ what every part of the engine is doing at a given moment:
 
     len(engine.downloader.active)                   : 16
     len(engine.scheduler.mqs)                       : 92
-    len(engine.scraper.slot.active)                 : 0
-    engine.scraper.slot.active_size                 : 0
-    engine.scraper.slot.needs_backout()             : False
+    engine.response_active_size                     : 1310720
+    engine.items_in_progress                        : 0
+
+A coding agent using the :ref:`Scrapy MCP server <using-mcp-server>` can also
+retrieve these values directly.
 
 Take a few readings at different points of the crawl:
 
@@ -61,10 +63,16 @@ Take a few readings at different points of the crawl:
     page at a time cannot use more concurrency than it creates. See
     :ref:`optimize-requests`.
 
--   ``needs_backout()`` is ``True``, or ``active_size`` approaches
-    :setting:`SCRAPER_SLOT_MAX_ACTIVE_SIZE`: responses arrive faster than your
-    callbacks and :ref:`item pipelines <topics-item-pipeline>` handle them. The
-    bottleneck is your own code.
+-   :attr:`engine.response_active_size
+    <scrapy.core.engine.ExecutionEngine.response_active_size>` approaches
+    :setting:`RESPONSE_MAX_ACTIVE_SIZE`, or the
+    :stat:`request_backout_seconds/response_max_active_size` stat grows (see
+    :ref:`crawl-bottlenecks`): responses arrive faster than your callbacks and
+    :ref:`item pipelines <topics-item-pipeline>` handle them, or your code
+    keeps responses in memory. The bottleneck is your own code. A high
+    :attr:`engine.items_in_progress
+    <scrapy.core.engine.ExecutionEngine.items_in_progress>` points at the item
+    pipelines.
 
 -   ``len(engine.scheduler.mqs)`` grows without settling: the crawl discovers
     requests faster than it downloads them. This is what makes long crawls run
@@ -80,9 +88,14 @@ CPU
     is the ceiling; a process sitting at 100% of a core is CPU-bound no matter
     how many cores the machine has.
 
-    Use a sampling profiler, such as py-spy_, to find out which code is
-    spending that CPU. :ref:`Selectors <topics-selectors>` and item pipelines
-    are the usual answer.
+    The :ref:`event loop lag monitor <event-loop-lag>` logs a warning when
+    CPU-bound code blocks that single thread for too long; lower
+    :setting:`EVENT_LOOP_LAG_THRESHOLD` to catch shorter stalls.
+
+    Use a sampling profiler, such as py-spy_, or the standard library
+    :mod:`profiling.sampling` module on Python 3.15 and higher, to find out
+    which code is spending that CPU. :ref:`Selectors <topics-selectors>` and
+    item pipelines are the usual answer.
 
     .. _py-spy: https://github.com/benfred/py-spy
 
@@ -132,6 +145,10 @@ Raise them to crawl a single website faster, and see
 :ref:`broad-crawls-concurrency` to spread requests across many websites
 instead.
 
+Concurrency also drives how many connections stay open, which is capped
+separately by :setting:`CONCURRENT_CONNECTIONS_PER_HANDLER`. See
+:ref:`faq-too-many-open-files` if a crawl runs out of file descriptors.
+
 The limit that matters, though, is the one the target website tolerates.
 Exceeding it gets you throttled, served errors or banned, all of which make the
 crawl slower than a lower concurrency would have been. To find that limit:
@@ -155,7 +172,8 @@ crawl slower than a lower concurrency would have been. To find that limit:
 -   Crawl when the website is idle, in its own timezone, so that the capacity
     you take is capacity nobody else wanted.
 
--   Raise concurrency gradually and watch the website respond.
+-   Raise concurrency gradually and watch the website respond, changing it on
+    the running crawl from the :ref:`telnet console <telnet-concurrency>`.
     :stat:`downloader/response_status_count/{status_code}` counts for 429, 503
     or the ban page of the website, growing :stat:`retry/count`, or a
     :ref:`download latency <download-latency>` that climbs as you push harder,
@@ -190,6 +208,47 @@ Pushed far enough, they turn memory or disk into your new bottleneck, which is
 why :ref:`optimize-memory` recommends the reverse of the last point.
 
 
+.. _optimize-blocking:
+
+Keeping the event loop free
+===========================
+
+Your callbacks, :ref:`spider middlewares <topics-spider-middleware>`,
+:ref:`downloader middlewares <topics-downloader-middleware>` and :ref:`item
+pipelines <topics-item-pipeline>` share a thread with the event loop. While any
+of them runs, Scrapy neither sends requests nor reads responses, so every
+download in flight waits for it.
+
+That shows up as a :ref:`download latency <download-latency>` that grows
+through the crawl, often into tens of seconds, while the target website answers
+as fast as ever: the latency of a response covers the time until Scrapy gets
+around to reading it, and every pending callback runs first.
+
+Move the slow code to a thread so that downloads continue while it runs:
+
+.. code-block:: python
+
+    import asyncio
+
+    from scrapy import Spider
+
+
+    class SlowParseSpider(Spider):
+        name = "slow_parse"
+        start_urls = ["https://toscrape.com"]
+
+        async def parse(self, response):
+            yield await asyncio.to_thread(self.extract_item, response)
+
+        def extract_item(self, response):
+            # CPU-heavy parsing
+            ...
+
+A thread does not give CPU-bound Python code more CPU to work with, since it
+still competes for the GIL; it only keeps that code from holding up downloads.
+See :ref:`distributed-crawls` to use more than one core.
+
+
 .. _optimize-resources:
 
 Lowering resource usage
@@ -200,7 +259,7 @@ Lowering resource usage
 Lowering memory usage
 ---------------------
 
--   Lower :setting:`SCRAPER_SLOT_MAX_ACTIVE_SIZE`.
+-   Lower :setting:`RESPONSE_MAX_ACTIVE_SIZE`.
 
 -   Lower :setting:`DOWNLOAD_MAXSIZE`, which allows a single response to take up
     to 1 GiB of memory by default, multiplied by your concurrency. Set
@@ -251,6 +310,13 @@ Lowering memory usage
 
     -   Set :setting:`JOBDIR` to offload all scheduled requests to disk.
 
+-   Set :setting:`DUPEFILTER_CLASS` to
+    :class:`~scrapy.dupefilters.DiskDupeFilter` to keep the fingerprint of
+    every sent request on disk instead of in memory.
+
+-   Set :setting:`MEDIA_CACHE_SIZE` if you use :ref:`media pipelines
+    <topics-media-pipeline>`.
+
 -   Be on the lookout for :ref:`memory leaks <topics-leaks>`.
 
 
@@ -280,9 +346,6 @@ Other tips
     :setting:`ASYNCIO_EVENT_LOOP` to ``"uvloop.Loop"``.
 
     .. _uvloop: https://github.com/MagicStack/uvloop
-
-    Alternatively, try :ref:`switching to a non-asyncio reactor
-    <disable-asyncio>`.
 
 -   Disable unused :ref:`components <topics-components>`.
 
@@ -314,7 +377,7 @@ For broad crawls, consider these adjustments:
         (e.g. 8 × 10 domains = 80 concurrent requests) as your CPU and memory
         allow.
 
-    -   Increase :setting:`SCRAPER_SLOT_MAX_ACTIVE_SIZE` when increasing
+    -   Increase :setting:`RESPONSE_MAX_ACTIVE_SIZE` when increasing
         :setting:`CONCURRENT_REQUESTS` stops making a difference.
 
 -   .. _broad-crawls-bfo:

@@ -10,20 +10,18 @@ import re
 import sys
 import warnings
 import weakref
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Mapping
 from functools import partial, wraps
 from itertools import chain
-from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, Self, TypeVar, overload
+
+from formerly import deprecated_class
 
 from scrapy.exceptions import ScrapyDeprecationWarning
-from scrapy.utils.asyncgen import as_async_generator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from re import Pattern
-
-    # typing.Self requires Python 3.11
-    from typing_extensions import Self
 
 
 _T = TypeVar("_T")
@@ -32,7 +30,7 @@ _VT = TypeVar("_VT")
 _P = ParamSpec("_P")
 
 
-def is_listlike(x: Any) -> bool:
+def is_listlike(x: object) -> bool:
     """
     >>> is_listlike("foo")
     False
@@ -163,12 +161,15 @@ def memoizemethod_noargs(
             cache[self] = method(self, *args, **kwargs)
         return cache[self]
 
-    return new_method
+    return new_method  # type: ignore[return-value]
 
 
 _BINARYCHARS = {
-    i for i in range(32) if to_bytes(chr(i)) not in {b"\0", b"\t", b"\n", b"\r"}
+    i for i in range(32) if chr(i).encode() not in {b"\0", b"\t", b"\n", b"\r"}
 }
+# Matching the characters above with a compiled pattern lets binary_is_text()
+# scan the data in C, instead of iterating over every byte in Python.
+_BINARYCHARS_RE = re.compile(b"[" + re.escape(bytes(sorted(_BINARYCHARS))) + b"]")
 
 
 def binary_is_text(data: bytes) -> bool:
@@ -177,7 +178,7 @@ def binary_is_text(data: bytes) -> bool:
     """
     if not isinstance(data, bytes):
         raise TypeError(f"data must be bytes, got '{type(data).__name__}'")
-    return all(c not in _BINARYCHARS for c in data)
+    return _BINARYCHARS_RE.search(data) is None
 
 
 # PEP 649 (Python 3.14+) made annotation evaluation lazy, so inspect.signature()
@@ -308,17 +309,13 @@ def global_object_name(obj: Any) -> str:
     return f"{obj.__module__}.{obj.__qualname__}"
 
 
-if hasattr(sys, "pypy_version_info"):
-
-    def garbage_collect() -> None:
-        # Collecting weakreferences can take two collections on PyPy.
-        gc.collect()
-        gc.collect()
-
-else:
-
-    def garbage_collect() -> None:
-        gc.collect()
+def garbage_collect() -> None:  # pragma: no cover
+    warnings.warn(
+        "scrapy.utils.python.garbage_collect() is deprecated, use gc.collect() instead.",
+        category=ScrapyDeprecationWarning,
+        stacklevel=2,
+    )
+    gc.collect()
 
 
 class MutableChain(Iterable[_T]):  # pragma: no cover
@@ -344,15 +341,11 @@ async def _async_chain(
     *iterables: Iterable[_T] | AsyncIterator[_T],
 ) -> AsyncIterator[_T]:
     for it in iterables:
-        async for o in as_async_generator(it):
+        async for o in _as_async_generator(it):
             yield o
 
 
-class MutableAsyncChain(AsyncIterator[_T]):
-    """
-    Similar to MutableChain but for async iterables
-    """
-
+class _MutableAsyncChain(AsyncIterator[_T]):
     def __init__(self, *args: Iterable[_T] | AsyncIterator[_T]):
         self.data: AsyncIterator[_T] = _async_chain(*args)
 
@@ -363,7 +356,16 @@ class MutableAsyncChain(AsyncIterator[_T]):
         return self
 
     async def __anext__(self) -> _T:
-        return await self.data.__anext__()
+        return await anext(self.data)
+
+
+MutableAsyncChain = deprecated_class(
+    "MutableAsyncChain",
+    _MutableAsyncChain,
+    category=ScrapyDeprecationWarning,
+    subclass_message="{old} is deprecated.",
+    instance_message="{cls} is deprecated.",
+)
 
 
 def _looks_like_import_path(value: str) -> bool:
@@ -394,3 +396,19 @@ def _iter_exc_causes(exc: BaseException) -> Iterable[BaseException]:
         seen.add(id(cur))
         yield cur
         cur = cur.__cause__ or cur.__context__
+
+
+async def _collect_asyncgen(result: AsyncIterator[_T]) -> list[_T]:
+    return [x async for x in result]
+
+
+async def _as_async_generator(
+    it: Iterable[_T] | AsyncIterator[_T],
+) -> AsyncGenerator[_T]:
+    """Wraps an iterable (sync or async) into an async generator."""
+    if isinstance(it, AsyncIterator):
+        async for r in it:
+            yield r
+    else:
+        for r in it:
+            yield r

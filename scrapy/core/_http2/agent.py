@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from collections import deque
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 from twisted.internet import defer
 from twisted.internet.defer import Deferred
-from twisted.python.failure import Failure
 from twisted.web.client import URI, BrowserLikePolicyForHTTPS, _StandardEndpointFactory
 from twisted.web.error import SchemeNotSupported
 
@@ -14,27 +13,30 @@ from scrapy.core.downloader.contextfactory import _AcceptableProtocolsContextFac
 
 if TYPE_CHECKING:
     from twisted.internet.base import ReactorBase
-    from twisted.internet.endpoints import HostnameEndpoint
+    from twisted.internet.interfaces import IStreamClientEndpoint
+    from twisted.python.failure import Failure
 
+    from scrapy.core.downloader.contextfactory import _PolicyForHTTPS
     from scrapy.crawler import Crawler
     from scrapy.http import Request, Response
     from scrapy.spiders import Spider
 
 
-ConnectionKeyT = tuple[bytes, bytes, int]
+ConnectionKey: TypeAlias = tuple[bytes, bytes, int, tuple[str, int] | None]
 
 
 class H2ConnectionPool:
-    def __init__(self, crawler: Crawler) -> None:
+    def __init__(self, crawler: Crawler, limit: int = 0) -> None:
         self._crawler = crawler
+        self._limit = limit
 
         # Store a dictionary which is used to get the respective
         # H2ClientProtocolInstance using the  key as Tuple(scheme, hostname, port)
-        self._connections: dict[ConnectionKeyT, H2ClientProtocol] = {}
+        self._connections: dict[ConnectionKey, H2ClientProtocol] = {}
 
         # Save all requests that arrive before the connection is established
         self._pending_requests: dict[
-            ConnectionKeyT, deque[Deferred[H2ClientProtocol]]
+            ConnectionKey, deque[Deferred[H2ClientProtocol]]
         ] = {}
 
         self._tls_verbose_logging: bool = crawler.settings.getbool(
@@ -42,19 +44,19 @@ class H2ConnectionPool:
         )
 
     def get_connection(
-        self, key: ConnectionKeyT, uri: URI, endpoint: HostnameEndpoint
+        self, key: ConnectionKey, uri: URI, endpoint: IStreamClientEndpoint
     ) -> Deferred[H2ClientProtocol]:
         if key in self._pending_requests:
             # Received a request while connecting to remote
-            # Create a deferred which will fire with the H2ClientProtocol
-            # instance
-            d: Deferred[H2ClientProtocol] = Deferred()
-            self._pending_requests[key].append(d)
-            return d
+            return self._pending_request(key)
 
-        # Check if we already have a connection to the remote
-        conn = self._connections.get(key, None)
-        if conn:
+        # Check if we already have a usable connection to the remote, moving
+        # it to the end so that the pool stays ordered from least to most
+        # recently used
+        conn = self._connections.get(key)
+        if conn and not conn.closing:
+            del self._connections[key]
+            self._connections[key] = conn
             # Return this connection instance wrapped inside a deferred
             return defer.succeed(conn)
 
@@ -62,12 +64,12 @@ class H2ConnectionPool:
         return self._new_connection(key, uri, endpoint)
 
     def _new_connection(
-        self, key: ConnectionKeyT, uri: URI, endpoint: HostnameEndpoint
+        self, key: ConnectionKey, uri: URI, endpoint: IStreamClientEndpoint
     ) -> Deferred[H2ClientProtocol]:
+        self._enforce_limit()
         self._pending_requests[key] = deque()
 
         conn_lost_deferred: Deferred[None] = Deferred()
-        conn_lost_deferred.addCallback(self._remove_connection, key)
 
         factory = H2ClientFactory(
             uri,
@@ -75,17 +77,53 @@ class H2ConnectionPool:
             conn_lost_deferred,
             tls_verbose_logging=self._tls_verbose_logging,
         )
-        conn_d = endpoint.connect(factory)
-        conn_d.addCallback(self.put_connection, key)
-
-        d: Deferred[H2ClientProtocol] = Deferred()
-        self._pending_requests[key].append(d)
+        conn_d: Deferred[H2ClientProtocol] = endpoint.connect(factory)
+        d = self._pending_request(key)
+        conn_d.addCallback(self.put_connection, key, conn_lost_deferred)
+        conn_d.addErrback(self._connection_failed, key)
         return d
 
+    def _pending_request(self, key: ConnectionKey) -> Deferred[H2ClientProtocol]:
+        """Return a deferred that fires with the connection being established
+        for *key*.
+
+        Cancelling it takes it out of the queue, so that the connection, once
+        established or found unreachable, only fires the deferreds of the
+        requests that are still waiting for it.
+        """
+        pending_requests = self._pending_requests[key]
+        d: Deferred[H2ClientProtocol] = Deferred(pending_requests.remove)
+        pending_requests.append(d)
+        return d
+
+    def _enforce_limit(self) -> None:
+        """Close the least recently used connections that are not serving any
+        stream, to make room for one more connection.
+
+        HTTP/2 multiplexes requests over a single connection per remote, so a
+        connection with active streams is kept even if that leaves the pool
+        over the limit.
+        """
+        if not self._limit:
+            return
+        surplus = len(self._connections) + len(self._pending_requests) + 1 - self._limit
+        for key, conn in list(self._connections.items()):
+            if surplus <= 0:
+                return
+            if conn.metadata["active_streams"]:
+                continue
+            del self._connections[key]
+            conn._close_idle()
+            surplus -= 1
+
     def put_connection(
-        self, conn: H2ClientProtocol, key: ConnectionKeyT
+        self,
+        conn: H2ClientProtocol,
+        key: ConnectionKey,
+        conn_lost_deferred: Deferred[None],
     ) -> H2ClientProtocol:
         self._connections[key] = conn
+        conn_lost_deferred.addCallback(self._remove_connection, key, conn)
 
         # Now as we have established a proper HTTP/2 connection
         # we fire all the deferred's with the connection instance
@@ -96,8 +134,20 @@ class H2ConnectionPool:
 
         return conn
 
-    def _remove_connection(self, _: None, key: ConnectionKeyT) -> None:
-        self._connections.pop(key)
+    def _connection_failed(self, failure: Failure, key: ConnectionKey) -> None:
+        """Fail the requests waiting for a connection that could not be
+        established, and let a later request try to connect again."""
+        pending_requests = self._pending_requests.pop(key)
+        while pending_requests:
+            d = pending_requests.popleft()
+            d.errback(failure)
+
+    def _remove_connection(
+        self, _: None, key: ConnectionKey, conn: H2ClientProtocol
+    ) -> None:
+        # a newer connection may have taken over the key already
+        if self._connections.get(key) is conn:
+            del self._connections[key]
 
     def close_connections(self) -> None:
         """Close all the HTTP/2 connections and remove them from pool."""
@@ -111,7 +161,7 @@ class H2Agent:
         self,
         reactor: ReactorBase,
         pool: H2ConnectionPool,
-        context_factory: BrowserLikePolicyForHTTPS = BrowserLikePolicyForHTTPS(),  # noqa: B008
+        context_factory: _PolicyForHTTPS = BrowserLikePolicyForHTTPS(),  # noqa: B008
         connect_timeout: float | None = None,
         bind_address: tuple[str, int] | None = None,
     ) -> None:
@@ -124,22 +174,22 @@ class H2Agent:
             self._reactor, self._context_factory, connect_timeout, bind_address
         )
 
-    def get_endpoint(self, uri: URI) -> HostnameEndpoint:
-        return self.endpoint_factory.endpointForURI(uri)  # type: ignore[no-any-return]
+    def get_endpoint(self, uri: URI) -> IStreamClientEndpoint:
+        return self.endpoint_factory.endpointForURI(uri)
 
-    def get_key(self, uri: URI) -> ConnectionKeyT:
+    def get_key(self, uri: URI) -> ConnectionKey:
         """
         Arguments:
             uri - URI obtained directly from request URL
         """
-        return uri.scheme, uri.host, uri.port
+        return uri.scheme, uri.host, uri.port, self.endpoint_factory._bindAddress
 
     def request(self, request: Request, spider: Spider) -> Deferred[Response]:
         uri = URI.fromBytes(bytes(request.url, encoding="utf-8"))
         try:
             endpoint = self.get_endpoint(uri)
-        except SchemeNotSupported:
-            return defer.fail(Failure())
+        except SchemeNotSupported as exc:
+            return defer.fail(exc)
 
         key = self.get_key(uri)
         d: Deferred[H2ClientProtocol] = self._pool.get_connection(key, uri, endpoint)

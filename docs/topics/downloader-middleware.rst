@@ -1,3 +1,5 @@
+.. module:: scrapy.downloadermiddlewares
+
 .. _topics-downloader-middleware:
 
 =====================
@@ -30,11 +32,11 @@ The :setting:`DOWNLOADER_MIDDLEWARES` setting is merged with the
 :setting:`DOWNLOADER_MIDDLEWARES_BASE` setting defined in Scrapy (and not meant
 to be overridden) and then sorted by order to get the final sorted list of
 enabled middlewares: the first middleware is the one closer to the engine and
-the last is the one closer to the downloader. In other words,
-the :meth:`~scrapy.downloadermiddlewares.DownloaderMiddleware.process_request`
-method of each middleware will be invoked in increasing
-middleware order (100, 200, 300, ...) and the :meth:`~scrapy.downloadermiddlewares.DownloaderMiddleware.process_response` method
-of each middleware will be invoked in decreasing order.
+the last is the one closer to the downloader. In other words, the
+:meth:`~DownloaderMiddleware.process_request` method of each middleware will be
+invoked in increasing middleware order (100, 200, 300, ...) and the
+:meth:`~DownloaderMiddleware.process_response` method of each middleware will
+be invoked in decreasing order.
 
 To decide which order to assign to your middleware see the
 :setting:`DOWNLOADER_MIDDLEWARES_BASE` setting and pick a value according to
@@ -65,12 +67,11 @@ Writing your own downloader middleware
 Each downloader middleware is a :ref:`component <topics-components>` that
 defines one or more of these methods:
 
-.. module:: scrapy.downloadermiddlewares
-
 .. class:: DownloaderMiddleware
 
    .. note::  Any of the downloader middleware methods may be defined as a
-        coroutine function (``async def``).
+        coroutine function (``async def``), which lets it :ref:`send a
+        request of its own <mw-download>` before deciding what to return.
 
    .. method:: process_request(request)
 
@@ -118,9 +119,15 @@ defines one or more of these methods:
       halted and the returned request is rescheduled to be downloaded in the future.
       This is the same behavior as if a request is returned from :meth:`process_request`.
 
-      If it raises an :exc:`~scrapy.exceptions.IgnoreRequest` exception, the errback
-      function of the request (``Request.errback``) is called. If no code handles the raised
-      exception, it is ignored and not logged (unlike other exceptions).
+      If it raises an exception, and the
+      :setting:`DOWNLOADER_MIDDLEWARE_RESPONSE_EXCEPTIONS` setting is ``True``,
+      the :meth:`process_exception` methods of the downloader middlewares that
+      have not processed the response yet are called.
+
+      If no middleware handles the exception, the errback function of the
+      request (``Request.errback``) is called. If no code handles an
+      :exc:`~scrapy.exceptions.IgnoreRequest` exception, it is ignored and not
+      logged, unlike other exceptions.
 
       :param request: the request that originated the response
       :type request: is a :class:`~scrapy.Request` object
@@ -133,7 +140,9 @@ defines one or more of these methods:
       Scrapy calls :meth:`process_exception` when a :ref:`download handler
       <topics-download-handlers>` or a :meth:`process_request` (from a
       downloader middleware) raises an exception (including an
-      :exc:`~scrapy.exceptions.IgnoreRequest` exception).
+      :exc:`~scrapy.exceptions.IgnoreRequest` exception), and, if the
+      :setting:`DOWNLOADER_MIDDLEWARE_RESPONSE_EXCEPTIONS` setting is ``True``,
+      when a :meth:`process_response` does.
 
       :meth:`process_exception` should return: either ``None``,
       a :class:`~scrapy.http.Response` object, or a :class:`~scrapy.Request` object.
@@ -142,9 +151,12 @@ defines one or more of these methods:
       executing any other :meth:`process_exception` methods of installed middleware,
       until no middleware is left and the default exception handling kicks in.
 
-      If it returns a :class:`~scrapy.http.Response` object, the :meth:`process_response`
-      method chain of installed middleware is started, and Scrapy won't bother calling
-      any other :meth:`process_exception` methods of middleware.
+      If it returns a :class:`~scrapy.http.Response` object, the
+      :meth:`process_response` method chain of installed middleware is started,
+      and Scrapy won't bother calling any other :meth:`process_exception`
+      methods of middleware. For an exception from a :meth:`process_response`,
+      that chain resumes at the middlewares that have not processed the
+      response yet.
 
       If it returns a :class:`~scrapy.Request` object, the returned request is
       rescheduled to be downloaded in the future. This stops the execution of
@@ -157,6 +169,8 @@ defines one or more of these methods:
       :param exception: the raised exception
       :type exception: an ``Exception`` object
 
+.. currentmodule:: None
+
 .. _mw-download:
 
 Downloading a request from a downloader middleware
@@ -167,34 +181,24 @@ another one, e.g. to fetch something that the request it is processing needs.
 The built-in :ref:`robots.txt middleware <topics-dlmw-robots>` does that: it
 holds each request while it downloads the ``robots.txt`` file of its website.
 
-Use :meth:`crawler.engine.download_async()
-<scrapy.core.engine.ExecutionEngine.download_async>` for that:
+:ref:`Await the request <inline-requests>` for that:
 
 .. code-block:: python
 
     from scrapy import Request
-    from scrapy.http.request import NO_CALLBACK
 
 
     class TokenMiddleware:
-        def __init__(self, crawler):
-            self.crawler = crawler
+        def __init__(self):
             self.token = None
-
-        @classmethod
-        def from_crawler(cls, crawler):
-            return cls(crawler)
 
         async def process_request(self, request):
             if request.meta.get("dont_obey_robotstxt"):
                 return
             if self.token is None:
-                response = await self.crawler.engine.download_async(
-                    Request(
-                        "https://example.com/token",
-                        callback=NO_CALLBACK,
-                        meta={"dont_obey_robotstxt": True},
-                    )
+                response = await Request(
+                    "https://example.com/token",
+                    meta={"dont_obey_robotstxt": True},
                 )
                 self.token = response.text
             request.headers["Authorization"] = self.token
@@ -211,6 +215,41 @@ While the first token response is in transit, ``process_request`` runs for other
 requests as well, and the middleware above downloads a token for each of them.
 Cache the task that downloads the token, and not only its result, to download
 the token only once.
+
+.. _mw-oauth:
+
+Signing requests with OAuth
+===========================
+
+To sign requests, e.g. for two-legged OAuth, compute the signed headers in
+:meth:`process_request` with a third-party OAuth 1 client, such as the one from
+`oauthlib`_:
+
+.. skip: next
+
+.. code-block:: python
+
+    from oauthlib.oauth1 import Client
+
+
+    class OAuthMiddleware:
+        def __init__(self, client):
+            self.client = client
+
+        @classmethod
+        def from_crawler(cls, crawler):
+            settings = crawler.settings
+            client = Client(
+                settings["OAUTH_CONSUMER_KEY"],
+                client_secret=settings["OAUTH_CONSUMER_SECRET"],
+            )
+            return cls(client)
+
+        def process_request(self, request):
+            _, headers, _ = self.client.sign(request.url, http_method=request.method)
+            request.headers["Authorization"] = headers["Authorization"]
+
+.. _oauthlib: https://oauthlib.readthedocs.io/
 
 .. _topics-downloader-middleware-ref:
 
@@ -234,10 +273,7 @@ See :ref:`cookies`.
 DefaultHeadersMiddleware
 ------------------------
 
-.. module:: scrapy.downloadermiddlewares.defaultheaders
-   :synopsis: Default Headers Downloader Middleware
-
-.. class:: DefaultHeadersMiddleware
+.. class:: scrapy.downloadermiddlewares.defaultheaders.DefaultHeadersMiddleware
 
     This middleware sets all default requests headers specified in the
     :setting:`DEFAULT_REQUEST_HEADERS` setting.
@@ -245,10 +281,7 @@ DefaultHeadersMiddleware
 DownloadTimeoutMiddleware
 -------------------------
 
-.. module:: scrapy.downloadermiddlewares.downloadtimeout
-   :synopsis: Download timeout middleware
-
-.. class:: DownloadTimeoutMiddleware
+.. class:: scrapy.downloadermiddlewares.downloadtimeout.DownloadTimeoutMiddleware
 
     This middleware sets the download timeout for requests specified in the
     :setting:`DOWNLOAD_TIMEOUT` setting.
@@ -262,10 +295,7 @@ DownloadTimeoutMiddleware
 HttpAuthMiddleware
 ------------------
 
-.. module:: scrapy.downloadermiddlewares.httpauth
-   :synopsis: HTTP Auth downloader middleware
-
-.. class:: HttpAuthMiddleware
+.. class:: scrapy.downloadermiddlewares.httpauth.HttpAuthMiddleware
 
     This middleware authenticates requests using `Basic access authentication`_
     (aka. HTTP auth).
@@ -290,7 +320,10 @@ HttpAuthMiddleware
                 "HTTPAUTH_DOMAIN": "intranet.example.com",
             }
 
-            # .. rest of the spider code omitted ...
+    You can also let
+    :class:`~scrapy.downloadermiddlewares.uriuserinfo.UriUserInfoMiddleware`
+    fill :reqmeta:`http_user` and :reqmeta:`http_pass` from the credentials in
+    the request URL.
 
     Example using per-request meta:
 
@@ -353,10 +386,7 @@ or :setting:`HTTPAUTH_PASS` is set.
 HttpCacheMiddleware
 -------------------
 
-.. module:: scrapy.downloadermiddlewares.httpcache
-   :synopsis: HTTP Cache downloader middleware
-
-.. class:: HttpCacheMiddleware
+.. class:: scrapy.downloadermiddlewares.httpcache.HttpCacheMiddleware
 
     This middleware provides low-level cache to all HTTP requests and responses.
     It has to be combined with a cache storage backend as well as a cache policy.
@@ -381,8 +411,16 @@ HttpCacheMiddleware
 
     You can also avoid caching a response on every policy using :reqmeta:`dont_cache` meta key equals ``True``.
 
+    .. reqmeta:: cache_timestamp
+
+    .. versionadded:: 2.19.0
+
+    When a response comes from the cache, its :attr:`~scrapy.http.Response.meta`
+    exposes the :reqmeta:`cache_timestamp` key: the Unix timestamp of when the
+    response was stored, useful e.g. to interpret dates relative to the time
+    the page was downloaded rather than to the current time.
+
 .. module:: scrapy.extensions.httpcache
-   :noindex:
 
 .. _httpcache-policy-dummy:
 
@@ -467,6 +505,9 @@ Filesystem storage backend (default)
 
     *   ``response_headers`` - the response headers (in raw HTTP format)
 
+    *   ``response_data`` - the remaining data of the response, as returned by
+        :meth:`Response.to_dict() <scrapy.http.Response.to_dict>`, pickled
+
     *   ``meta`` - some metadata of this cache resource in Python ``repr()``
         format (grep-friendly format)
 
@@ -476,9 +517,10 @@ Filesystem storage backend (default)
     The directory name is made from the request fingerprint (see
     ``scrapy.utils.request.fingerprint``), and one level of subdirectories is
     used to avoid creating too many files into the same directory (which is
-    inefficient in many file systems). An example directory could be::
+    inefficient in many file systems). Those directories live inside the
+    folder that :setting:`HTTPCACHE_SCOPE` selects, ``my_spider`` below::
 
-        /path/to/cache/dir/example.com/72/72811f648e718090f041317756c03adb0ada46c7
+        /path/to/cache/dir/my_spider/72/72811f648e718090f041317756c03adb0ada46c7
 
 .. _httpcache-storage-dbm:
 
@@ -500,7 +542,10 @@ Writing your own storage backend
 You can implement a cache storage backend by creating a Python class that
 defines the methods described below.
 
-.. module:: scrapy.extensions.httpcache
+To store a response, use :meth:`Response.to_dict()
+<scrapy.http.Response.to_dict>`, and to read it back, use
+:func:`~scrapy.utils.response.response_from_dict`. That way responses of any
+class, including those of third-party plugins, are cached and restored intact.
 
 .. class:: CacheStorage
 
@@ -533,6 +578,10 @@ defines the methods described below.
 
       :param request: the request to find cached response for
       :type request: :class:`~scrapy.Request` object
+
+      On a cache hit, set ``request.meta["cache_timestamp"]`` (see
+      :reqmeta:`cache_timestamp`) to the Unix timestamp of when the response
+      was stored.
 
     .. method:: store_response(spider, request, response)
 
@@ -586,9 +635,44 @@ HTTPCACHE_DIR
 
 Default: ``'httpcache'``
 
-The directory to use for storing the (low-level) HTTP cache. If empty, the HTTP
-cache will be disabled. If a relative path is given, is taken relative to the
-project data dir. For more info see: :ref:`topics-project-structure`.
+The directory to use for storing the (low-level) HTTP cache. If a relative path
+is given, is taken relative to the project data dir. For more info see:
+:ref:`topics-project-structure`.
+
+.. setting:: HTTPCACHE_SCOPE
+
+HTTPCACHE_SCOPE
+^^^^^^^^^^^^^^^
+
+Default: ``'spider'``
+
+.. versionadded:: 2.20.0
+
+How to partition the cache within :setting:`HTTPCACHE_DIR`:
+
+``'spider'``
+    One cache per spider. Spiders never reuse each other's cached responses.
+
+``'none'``
+    A single cache, shared by every spider.
+
+``'domain'``
+    One cache per request host, shared by every spider. Only
+    :class:`~scrapy.extensions.httpcache.FilesystemCacheStorage` supports this
+    value; it allows removing the cached responses of a single website by
+    deleting its directory.
+
+Changing this setting makes existing cached responses unreachable, since
+nothing looks for them in their old location. Delete
+:setting:`HTTPCACHE_DIR` to reclaim their disk space.
+
+With :class:`~scrapy.extensions.httpcache.DbmCacheStorage`, ``'none'`` makes
+every spider use the same database file, which most DBM implementations open
+for exclusive writing. Spiders that share a cache must then run one at a time.
+
+.. warning:: Treat the cache directory with the same security care as your
+    Scrapy project source code. Do not point :setting:`HTTPCACHE_DIR` to a
+    path that untrusted parties can write to.
 
 .. setting:: HTTPCACHE_IGNORE_HTTP_CODES
 
@@ -598,6 +682,11 @@ HTTPCACHE_IGNORE_HTTP_CODES
 Default: ``[]``
 
 Don't cache response with these HTTP codes.
+
+If you also retry requests (see :setting:`RETRY_HTTP_CODES`), add those
+same status codes here. Otherwise, a response that gets retried may also
+get cached, and further retries of that request could be served that
+cached response instead of reaching the server again.
 
 .. setting:: HTTPCACHE_IGNORE_MISSING
 
@@ -691,15 +780,14 @@ We assume that the spider will not issue Cache-Control directives
 in requests unless it actually needs them, so directives in requests are
 not filtered.
 
+.. currentmodule:: None
+
 .. _http-compression:
 
 HttpCompressionMiddleware
 -------------------------
 
-.. module:: scrapy.downloadermiddlewares.httpcompression
-   :synopsis: Http Compression Middleware
-
-.. class:: HttpCompressionMiddleware
+.. class:: scrapy.downloadermiddlewares.httpcompression.HttpCompressionMiddleware
 
    This middleware allows compressed (gzip, deflate, `brotli`_, `zstd`_)
    traffic to be sent/received from web sites.
@@ -721,13 +809,31 @@ Default: ``True``
 Whether the Compression middleware will be enabled.
 
 
+.. setting:: COMPRESSION_MAX_ENCODINGS
+
+COMPRESSION_MAX_ENCODINGS
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. versionadded:: 2.20.0
+
+Default: ``1``
+
+Maximum number of chained content codings that
+:class:`~scrapy.downloadermiddlewares.httpcompression.HttpCompressionMiddleware`
+decodes from the ``Content-Encoding`` of a response. A response that chains
+more codings than this is dropped with :exc:`~scrapy.exceptions.IgnoreRequest`.
+
+Raise it only to scrape servers that legitimately apply multiple codings to a
+response, keeping in mind that a high value lets a malicious server force many
+decompression passes.
+
+
 HttpProxyMiddleware
 -------------------
 
-.. module:: scrapy.downloadermiddlewares.httpproxy
-   :synopsis: Http Proxy Middleware
-
 .. reqmeta:: proxy
+
+.. module:: scrapy.downloadermiddlewares.httpproxy
 
 .. class:: HttpProxyMiddleware
 
@@ -756,12 +862,8 @@ HttpProxyMiddleware
 .. note::
 
     Usually a proxy URL uses the ``http://`` scheme. More rarely, it uses the
-    ``https://`` one. While both kinds of proxy URLs can be used with both HTTP
-    and HTTPS destination URLs, the specifics of the network exchange are
-    different for all 4 cases and it's possible that HTTPS proxies are fully or
-    partially unsupported by a given download handler. Currently,
-    :class:`~scrapy.core.downloader.handlers.http11.HTTP11DownloadHandler`
-    supports HTTPS proxies only for HTTP destinations.
+    ``https://`` one. Both kinds of proxy URLs can be used with both HTTP and
+    HTTPS destination URLs.
 
 .. note::
 
@@ -791,13 +893,15 @@ Default: ``"latin-1"``
 
 The default encoding for proxy authentication on :class:`HttpProxyMiddleware`.
 
+JsonValidationMiddleware
+------------------------
+
+.. autoclass:: scrapy.downloadermiddlewares.jsonvalidation.JsonValidationMiddleware
+
 OffsiteMiddleware
 -----------------
 
-.. module:: scrapy.downloadermiddlewares.offsite
-   :synopsis: Offsite Middleware
-
-.. autoclass:: OffsiteMiddleware
+.. autoclass:: scrapy.downloadermiddlewares.offsite.OffsiteMiddleware
 
    .. automethod:: should_follow
 
@@ -805,11 +909,13 @@ RedirectMiddleware
 ------------------
 
 .. module:: scrapy.downloadermiddlewares.redirect
-   :synopsis: Redirection Middleware
 
 .. class:: RedirectMiddleware
 
    This middleware handles redirection of requests based on response status.
+
+Requests are redirected to the URL from the ``Location`` header of responses
+whose status is in :setting:`REDIRECT_HTTP_CODES`.
 
 .. reqmeta:: redirect_urls
 
@@ -827,10 +933,24 @@ redirect. For example, :class:`RedirectMiddleware` indicates the triggering
 response status code as an integer, while :class:`MetaRefreshMiddleware`
 always uses the ``'meta refresh'`` string as reason.
 
+.. reqmeta:: redirect_times
+
+The number of redirects that a request has gone through so far can be found in
+the ``redirect_times`` :attr:`Request.meta <scrapy.Request.meta>` key.
+
+.. reqmeta:: redirect_ttl
+
+The number of redirects that a request may still go through is tracked in the
+``redirect_ttl`` :attr:`Request.meta <scrapy.Request.meta>` key, which is
+initialized from :setting:`REDIRECT_MAX_TIMES` and decreased on every redirect.
+Set it on a request to allow fewer redirects for that request;
+:setting:`REDIRECT_MAX_TIMES` still applies as an upper bound.
+
 The :class:`RedirectMiddleware` can be configured through the following
 settings (see the settings documentation for more info):
 
 * :setting:`REDIRECT_ENABLED`
+* :setting:`REDIRECT_HTTP_CODES`
 * :setting:`REDIRECT_MAX_TIMES`
 
 .. reqmeta:: dont_redirect
@@ -838,8 +958,16 @@ settings (see the settings documentation for more info):
 If :attr:`Request.meta <scrapy.Request.meta>` has ``dont_redirect``
 key set to True, the request will be ignored by this middleware.
 
-If you want to handle some redirect status codes in your spider, you can
-specify these in the ``handle_httpstatus_list`` spider attribute.
+.. reqmeta:: redirect_http_codes
+
+.. versionadded:: 2.20.0
+
+The ``redirect_http_codes`` key of :attr:`Request.meta <scrapy.Request.meta>`
+overrides the :setting:`REDIRECT_HTTP_CODES` setting for a single request.
+
+If you want to handle some redirect status codes in your spider, declare them
+through the :setting:`HANDLE_HTTP_CODES` setting or the
+:reqmeta:`handle_http_codes` request meta key.
 
 For example, if you want the redirect middleware to ignore 301 and 302
 responses (and pass them through to your spider) you can do this:
@@ -847,13 +975,7 @@ responses (and pass them through to your spider) you can do this:
 .. code-block:: python
 
     class MySpider(CrawlSpider):
-        handle_httpstatus_list = [301, 302]
-
-The ``handle_httpstatus_list`` key of :attr:`Request.meta
-<scrapy.Request.meta>` can also be used to specify which response codes to
-allow on a per-request basis. You can also set the meta key
-``handle_httpstatus_all`` to ``True`` if you want to allow any response code
-for a request.
+        custom_settings = {"HANDLE_HTTP_CODES": [301, 302]}
 
 To decide whether to follow a redirect based on its target URL, subclass
 :class:`RedirectMiddleware` and override
@@ -903,6 +1025,54 @@ Default: ``True``
 
 Whether the Redirect middleware will be enabled.
 
+.. setting:: REDIRECT_HTTP_CODES
+
+REDIRECT_HTTP_CODES
+^^^^^^^^^^^^^^^^^^^
+
+.. versionadded:: 2.20.0
+
+Default: ``[301, 302, 303, 307, 308]``
+
+Response status codes whose ``Location`` header is followed.
+
+The default value contains the status codes for which the HTTP standard defines
+redirection handling. Add other status codes that may report a ``Location``
+header to have it followed as well.
+
+For example, an HTTP 201 (Created) response reports that the request created a
+resource, and its ``Location`` header identifies that resource. Because that is
+not a redirection target, it is not followed by default, matching the behavior
+of web browsers. However, servers that create resources on the fly, e.g. to
+serve an image that they generate on demand, sometimes send an empty 201
+response and expect a separate request for the ``Location`` URL:
+
+.. code-block:: python
+
+    REDIRECT_HTTP_CODES = [201, 301, 302, 303, 307, 308]
+
+Status codes other than the ones in the default value get conservative
+handling, because their redirection semantics are unknown:
+
+-   Their ``Location`` header is only followed if the response has an empty
+    body, as a response that carries a resource would otherwise be discarded.
+
+-   They are followed like 303 responses, i.e. with a GET request without a
+    body, unless the original request used the GET or HEAD method, which is
+    kept.
+
+Use the :reqmeta:`redirect_http_codes` :attr:`Request.meta
+<scrapy.Request.meta>` key to override this setting for a single request, and
+:meth:`Response.follow_redirect() <scrapy.http.Response.follow_redirect>` to
+follow a ``Location`` header from a spider callback instead.
+
+To stop following a status code, you can also use the
+:setting:`HANDLE_HTTP_CODES` setting or the :reqmeta:`handle_http_codes`
+request meta key, which additionally let your spider callbacks receive the
+affected responses.
+
+For media pipelines, see also :setting:`MEDIA_ALLOW_REDIRECTS`.
+
 .. setting:: REDIRECT_MAX_TIMES
 
 REDIRECT_MAX_TIMES
@@ -924,8 +1094,8 @@ The :class:`MetaRefreshMiddleware` can be configured through the following
 settings (see the settings documentation for more info):
 
 * :setting:`METAREFRESH_ENABLED`
-* :setting:`METAREFRESH_IGNORE_TAGS`
 * :setting:`METAREFRESH_MAXDELAY`
+* :setting:`METAREFRESH_SCRIPTING`
 
 This middleware obey :setting:`REDIRECT_MAX_TIMES` setting, :reqmeta:`dont_redirect`,
 :reqmeta:`redirect_urls` and :reqmeta:`redirect_reasons` request meta keys as described
@@ -944,19 +1114,6 @@ Default: ``True``
 
 Whether the Meta Refresh middleware will be enabled.
 
-.. setting:: METAREFRESH_IGNORE_TAGS
-
-METAREFRESH_IGNORE_TAGS
-^^^^^^^^^^^^^^^^^^^^^^^
-
-Default: ``["noscript"]``
-
-Meta tags within these tags are ignored.
-
-.. versionchanged:: 2.11.2
-   The default value of :setting:`METAREFRESH_IGNORE_TAGS` changed from
-   ``[]`` to ``["noscript"]``.
-
 .. setting:: METAREFRESH_MAXDELAY
 
 METAREFRESH_MAXDELAY
@@ -968,11 +1125,23 @@ The maximum meta-refresh delay (in seconds) to follow the redirection.
 Some sites use meta-refresh for redirecting to a session expired page, so we
 restrict automatic redirection to the maximum delay.
 
+METAREFRESH_SCRIPTING
+^^^^^^^^^^^^^^^^^^^^^
+
+.. versionadded:: 2.20.0
+
+.. setting:: METAREFRESH_SCRIPTING
+
+Default: ``True``
+
+Whether to follow the meta refresh that a web browser would follow with
+JavaScript enabled (``True``), ignoring those within ``<noscript>``, or with
+JavaScript disabled (``False``).
+
 RetryMiddleware
 ---------------
 
 .. module:: scrapy.downloadermiddlewares.retry
-   :synopsis: Retry Middleware
 
 .. class:: RetryMiddleware
 
@@ -983,6 +1152,18 @@ RetryMiddleware
 
 If :attr:`Request.meta <scrapy.Request.meta>` has ``dont_retry`` key
 set to True, the request will be ignored by this middleware.
+
+.. reqmeta:: retry_times
+
+The number of times that a request has been retried so far can be found in the
+``retry_times`` :attr:`Request.meta <scrapy.Request.meta>` key. Since it counts
+against :setting:`RETRY_TIMES`, copying it into a follow-up request lowers the
+number of retries allowed for that request.
+
+.. reqmeta:: priority_adjust
+
+The ``priority_adjust`` :attr:`Request.meta <scrapy.Request.meta>` key
+overrides :setting:`RETRY_PRIORITY_ADJUST` for a request.
 
 To retry requests from a spider callback, you can use the
 :func:`get_retry_request` function:
@@ -1020,7 +1201,7 @@ precedence over the :setting:`RETRY_TIMES` setting.
 RETRY_HTTP_CODES
 ^^^^^^^^^^^^^^^^
 
-Default: ``[500, 502, 503, 504, 522, 524, 408, 429]``
+Default: ``[408, 429, 500, 502, 503, 504, 522, 524]``
 
 Which HTTP response codes to retry. Other errors (DNS lookup issues,
 connections lost, etc) are always retried.
@@ -1029,24 +1210,32 @@ In some cases you may want to add 400 to :setting:`RETRY_HTTP_CODES` because
 it is a common code used to indicate server overload. It is not included by
 default because HTTP specs say so.
 
+If you also cache responses (see :setting:`HTTPCACHE_ENABLED`), see
+:setting:`HTTPCACHE_IGNORE_HTTP_CODES` to keep retried responses out of the
+cache.
+
 .. setting:: RETRY_EXCEPTIONS
 
 RETRY_EXCEPTIONS
 ^^^^^^^^^^^^^^^^
 
-Default::
+Default:
+
+.. code-block:: python
 
     [
-        'scrapy.exceptions.CannotResolveHostError',
-        'scrapy.exceptions.DownloadConnectionRefusedError',
-        'scrapy.exceptions.DownloadFailedError',
-        'scrapy.exceptions.DownloadTimeoutError',
-        'scrapy.exceptions.ResponseDataLossError',
-        'twisted.internet.error.ConnectionDone',
-        'twisted.internet.error.ConnectError',
-        'twisted.internet.error.ConnectionLost',
+        "scrapy.exceptions.CannotResolveHostError",
+        "scrapy.exceptions.DecompressionError",
+        "scrapy.exceptions.DownloadConnectionRefusedError",
+        "scrapy.exceptions.DownloadFailedError",
+        "scrapy.exceptions.DownloadTimeoutError",
+        "scrapy.exceptions.ResponseDataLossError",
+        "json.JSONDecodeError",
+        "twisted.internet.error.ConnectionDone",
+        "twisted.internet.error.ConnectError",
+        "twisted.internet.error.ConnectionLost",
         OSError,
-        'scrapy.core.downloader.handlers.http11.TunnelError',
+        "scrapy.core.downloader.handlers.http11.TunnelError",
     ]
 
 List of exceptions to retry.
@@ -1088,39 +1277,17 @@ Adjust retry request priority relative to original request:
 - a positive priority adjust means higher priority.
 - **a negative priority adjust (default) means lower priority.**
 
+See also: :reqmeta:`priority_adjust`.
+
+
+.. currentmodule:: None
 
 .. _topics-dlmw-robots:
 
 RobotsTxtMiddleware
 -------------------
 
-.. module:: scrapy.downloadermiddlewares.robotstxt
-   :synopsis: robots.txt middleware
-
-.. class:: RobotsTxtMiddleware
-
-    This middleware filters out requests forbidden by the robots.txt exclusion
-    standard.
-
-    To make sure Scrapy respects robots.txt make sure the middleware is enabled
-    and the :setting:`ROBOTSTXT_OBEY` setting is enabled.
-
-    The :setting:`ROBOTSTXT_USER_AGENT` setting can be used to specify the
-    user agent string to use for matching in the robots.txt_ file. If it
-    is ``None``, the User-Agent header you are sending with the request or the
-    :setting:`USER_AGENT` setting (in that order) will be used for determining
-    the user agent to use in the robots.txt_ file.
-
-    This middleware has to be combined with a robots.txt_ parser.
-
-    Scrapy ships with support for the following robots.txt_ parsers:
-
-    * :ref:`Protego <protego-parser>` (default)
-    * :ref:`RobotFileParser <python-robotfileparser>`
-    * :ref:`Robotexclusionrulesparser <rerp-parser>`
-
-    You can change the robots.txt_ parser with the :setting:`ROBOTSTXT_PARSER`
-    setting. Or you can also :ref:`implement support for a new parser <support-for-new-robots-parser>`.
+.. autoclass:: scrapy.downloadermiddlewares.robotstxt.RobotsTxtMiddleware()
 
 .. reqmeta:: dont_obey_robotstxt
 
@@ -1217,10 +1384,7 @@ You can implement support for a new robots.txt_ parser by subclassing
 the abstract base class :class:`~scrapy.robotstxt.RobotParser` and
 implementing the methods described below.
 
-.. module:: scrapy.robotstxt
-   :synopsis: robots.txt parser interface and implementations
-
-.. autoclass:: RobotParser
+.. autoclass:: scrapy.robotstxt.RobotParser
    :members:
 
 .. _robots.txt: https://www.robotstxt.org/
@@ -1228,10 +1392,7 @@ implementing the methods described below.
 DownloaderStats
 ---------------
 
-.. module:: scrapy.downloadermiddlewares.stats
-   :synopsis: Downloader Stats Middleware
-
-.. class:: DownloaderStats
+.. class:: scrapy.downloadermiddlewares.stats.DownloaderStats
 
    Middleware that stores stats of all requests, responses and exceptions that
    pass through it.
@@ -1239,13 +1400,17 @@ DownloaderStats
    To use this middleware you must enable the :setting:`DOWNLOADER_STATS`
    setting.
 
+
+UriUserInfoMiddleware
+---------------------
+
+.. autoclass:: scrapy.downloadermiddlewares.uriuserinfo.UriUserInfoMiddleware
+
+
 UserAgentMiddleware
 -------------------
 
-.. module:: scrapy.downloadermiddlewares.useragent
-   :synopsis: User Agent Middleware
-
-.. class:: UserAgentMiddleware
+.. class:: scrapy.downloadermiddlewares.useragent.UserAgentMiddleware
 
    Middleware that sets the ``User-Agent`` header.
 
