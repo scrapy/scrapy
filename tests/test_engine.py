@@ -584,7 +584,7 @@ class TestSpiderIdle:
     async def test_async_idle_closes_spider(self) -> None:
         entered: Deferred[None] = Deferred()
         finished: Deferred[None] = Deferred()
-        events = []
+        events: list[str] = []
 
         async def wait_for_work() -> None:
             try:
