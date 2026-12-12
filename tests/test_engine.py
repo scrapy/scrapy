@@ -522,6 +522,45 @@ async def test_pause_unpause() -> None:
 
 
 class TestSpiderIdle:
+    @pytest.mark.parametrize("enqueue", [False, True])
+    @coroutine_test
+    async def test_pause_during_async_idle_dispatch(self, *, enqueue: bool) -> None:
+        entered: Deferred[None] = Deferred()
+        release: Deferred[None] = Deferred()
+        events: list[str] = []
+
+        async def idle() -> None:
+            if not entered.called:
+                entered.callback(None)
+                await maybe_deferred_to_future(release)
+
+        async def pause_and_resume() -> None:
+            await maybe_deferred_to_future(entered)
+            engine = crawler.engine
+            assert engine is not None
+            engine.pause()
+            if enqueue:
+                engine.crawl(Request("data:,"))
+            release.callback(None)
+            await sleep(0.25)
+            events.append("resumed")
+            engine.unpause()
+
+        def opened() -> None:
+            _schedule_coro(pause_and_resume())
+
+        def closed() -> None:
+            events.append("closed")
+
+        crawler = get_crawler(DefaultSpider)
+        crawler.signals.connect(opened, signals.spider_opened)
+        crawler.signals.connect(idle, signals.spider_idle)
+        crawler.signals.connect(closed, signals.spider_closed)
+        await crawler.crawl_async()
+
+        assert events == ["resumed", "closed"]
+        assert crawler.stats.get_value("downloader/request_count", 0) == int(enqueue)
+
     @coroutine_test
     async def test_idle_handler_results(self, caplog: pytest.LogCaptureFixture) -> None:
         calls = 0
@@ -635,8 +674,11 @@ class TestSpiderIdle:
         crawler.signals.connect(spider_opened, signals.spider_opened)
         crawler.signals.connect(spider_idle, signals.spider_idle)
         await crawler.crawl_async()
-        await sleep(0)
-        assert finished.called
+        timeout = call_later(2, finished.cancel)
+        try:
+            await maybe_deferred_to_future(finished)
+        finally:
+            timeout.cancel()
         assert crawler.stats
         assert crawler.stats.get_value("finish_reason") == "shutdown"
 

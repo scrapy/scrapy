@@ -924,7 +924,7 @@ class ExecutionEngine:
             }
             if DontCloseSpider in detected_ex:
                 return
-            if self.running and self.spider_is_idle():
+            if self.running and not self.paused and self.spider_is_idle():
                 default_reason = "start_error" if self._start_error else "finished"
                 ex = detected_ex.get(
                     CloseSpider,
