@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from twisted.internet.defer import succeed
+from twisted.internet.defer import Deferred, succeed
 from twisted.python.failure import Failure
 
 from scrapy import signals
@@ -25,7 +25,7 @@ from scrapy.exceptions import (
 )
 from scrapy.http import Request, Response
 from scrapy.spiders import Spider
-from scrapy.utils.asyncio import sleep
+from scrapy.utils.asyncio import call_later, sleep
 from scrapy.utils.defer import (
     _schedule_coro,
     deferred_from_coro,
@@ -47,8 +47,6 @@ from tests.utils.engine import (
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Generator
-
-    from twisted.internet.defer import Deferred
 
     from scrapy.crawler import Crawler
     from tests.mockserver.http import MockServer
@@ -524,6 +522,124 @@ async def test_pause_unpause() -> None:
 
 
 class TestSpiderIdle:
+    @coroutine_test
+    async def test_idle_handler_results(self, caplog: pytest.LogCaptureFixture) -> None:
+        calls = 0
+
+        def veto_once() -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise DontCloseSpider
+
+        async def finish_with_reason() -> None:
+            await sleep(0)
+            raise CloseSpider(reason="idle_handler", error=True)
+
+        def faulty() -> None:
+            raise ValueError("idle handler failed")
+
+        crawler = get_crawler(DefaultSpider)
+        crawler.signals.connect(veto_once, signals.spider_idle)
+        crawler.signals.connect(finish_with_reason, signals.spider_idle)
+        crawler.signals.connect(faulty, signals.spider_idle)
+        await crawler.crawl_async()
+
+        assert calls == 2
+        assert crawler.stats
+        assert crawler.stats.get_value("finish_reason") == "idle_handler"
+        assert crawler.stats.get_value("finish_reason_error") is True
+        assert (
+            sum(
+                record.exc_info is not None
+                and isinstance(record.exc_info[1], ValueError)
+                and str(record.exc_info[1]) == "idle handler failed"
+                for record in caplog.records
+            )
+            == 2
+        )
+
+    @coroutine_test
+    async def test_async_idle_schedules_request(self) -> None:
+        calls = 0
+
+        async def spider_idle() -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                await sleep(0.25)
+                assert crawler.engine
+                crawler.engine.crawl(Request("data:,"))
+                raise DontCloseSpider
+
+        crawler = get_crawler(DefaultSpider)
+        crawler.signals.connect(spider_idle, signals.spider_idle)
+        await crawler.crawl_async()
+        assert calls == 2
+        assert crawler.stats
+        assert crawler.stats.get_value("downloader/request_count") == 1
+        assert crawler.stats.get_value("finish_reason") == "finished"
+
+    @coroutine_test
+    async def test_async_idle_closes_spider(self) -> None:
+        entered: Deferred[None] = Deferred()
+        finished: Deferred[None] = Deferred()
+        events = []
+
+        async def wait_for_work() -> None:
+            try:
+                entered.callback(None)
+                await sleep(60)
+            finally:
+                finished.callback(None)
+
+        async def spider_idle() -> None:
+            await maybe_deferred_to_future(entered)
+            assert crawler.engine
+            await crawler.engine.close_spider_async(reason="idle_handler")
+            events.append("done")
+
+        crawler = get_crawler(DefaultSpider)
+        crawler.signals.connect(wait_for_work, signals.spider_idle)
+        crawler.signals.connect(spider_idle, signals.spider_idle)
+        await crawler.crawl_async()
+        timeout = call_later(2, finished.cancel)
+        try:
+            await maybe_deferred_to_future(finished)
+        finally:
+            timeout.cancel()
+        assert events == ["done"]
+        assert crawler.stats
+        assert crawler.stats.get_value("finish_reason") == "idle_handler"
+
+    @coroutine_test
+    async def test_async_idle_cancelled_by_explicit_close(self) -> None:
+        entered: Deferred[None] = Deferred()
+        finished: Deferred[None] = Deferred()
+
+        async def spider_idle() -> None:
+            try:
+                entered.callback(None)
+                await sleep(60)
+            finally:
+                finished.callback(None)
+
+        async def stop() -> None:
+            await maybe_deferred_to_future(entered)
+            await crawler.stop_async()
+
+        def spider_opened() -> None:
+            _schedule_coro(stop())
+
+        crawler = get_crawler(DefaultSpider)
+        crawler.signals.connect(spider_opened, signals.spider_opened)
+        crawler.signals.connect(spider_idle, signals.spider_idle)
+        await crawler.crawl_async()
+        await sleep(0)
+        assert finished.called
+        assert crawler.stats
+        assert crawler.stats.get_value("finish_reason") == "shutdown"
+
     @coroutine_test
     async def test_dont_close_spider(self) -> None:
         """A ``DontCloseSpider`` handler keeps the spider open for one more loop."""

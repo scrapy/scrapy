@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 import warnings
+from contextvars import ContextVar
 from enum import Enum
 from functools import partial
 from time import time
@@ -35,8 +36,10 @@ from scrapy.http.request import _active_crawler_scope
 from scrapy.utils._stopmode import _max_stop_mode, _normalize_stop_mode, _StopMode
 from scrapy.utils.asyncio import (
     AsyncioLoopingCall,
+    call_later,
     create_looping_call,
     is_asyncio_available,
+    sleep,
 )
 from scrapy.utils.defer import (
     _schedule_coro,
@@ -64,6 +67,9 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+_idle_signal_context: ContextVar[object | None] = ContextVar(
+    "_idle_signal_context", default=None
+)
 
 
 def _supports_skip_dupefilter_once(scheduler: BaseScheduler) -> bool:
@@ -227,6 +233,8 @@ class ExecutionEngine:
         self._start_error: bool = False
         self._closewait: Deferred[None] | None = None
         self._sending_engine_started: bool = False
+        self._idle_signal_marker: object | None = None
+        self._idle_signal_task: Deferred[None] | None = None
         self._start_request_processing_awaitable: (
             asyncio.Future[None] | Deferred[None] | None
         ) = None
@@ -544,8 +552,16 @@ class ExecutionEngine:
             if not self._start_scheduled_request():
                 break
 
-        if self.spider_is_idle() and self._slot.close_if_idle:
-            self._spider_idle()
+        if (
+            self._idle_signal_marker is None
+            and self._slot.close_if_idle
+            and self.spider_is_idle()
+        ):
+            marker = object()
+            self._idle_signal_marker = marker
+            task = deferred_from_coro(self._spider_idle(marker))
+            self._idle_signal_task = task
+            task.addBoth(self._finish_idle_signal)
 
     def needs_backout(self) -> bool:
         """Returns ``True`` if no more requests can be sent at the moment, or
@@ -870,29 +886,54 @@ class ExecutionEngine:
         self._pending_close = None
         await self.close_spider_async(reason=reason, error=error)
 
-    def _spider_idle(self) -> None:
+    def _finish_idle_signal(self, result: Failure | None) -> None:
+        self._idle_signal_task = None
+        self._idle_signal_marker = None
+        if isinstance(result, Failure) and not result.check(
+            CancelledError, asyncio.CancelledError
+        ):
+            logger.error(
+                "Error processing spider_idle signal",
+                exc_info=failure_to_exc_info(result),
+                extra={"spider": self.spider},
+            )
+
+    async def _spider_idle(self, marker: object) -> None:
         """
         Called when a spider gets idle, i.e. when there are no remaining requests to download or schedule.
         It can be called multiple times. If a handler for the spider_idle signal raises a DontCloseSpider
         exception, the spider is not closed until the next loop and this function is guaranteed to be called
         (at least) once again. A handler can raise CloseSpider to provide a custom closing reason.
         """
-        assert self.spider is not None  # typing
-        expected_ex = (DontCloseSpider, CloseSpider)
-        res = self.signals.send_catch_log(
-            signals.spider_idle, spider=self.spider, dont_log=expected_ex
-        )
-        detected_ex = {ex: x for _, x in res for ex in expected_ex if isinstance(x, ex)}
-        if DontCloseSpider in detected_ex:
+        # The engine must store the dispatch before entering any handlers,
+        # even when coroutines start eagerly.
+        await sleep(0)
+        if not self.running or self.paused or not self.spider_is_idle():
             return
-        if self.spider_is_idle():
-            default_reason = "start_error" if self._start_error else "finished"
-            ex = detected_ex.get(
-                CloseSpider,
-                CloseSpider(reason=default_reason, error=self._start_error),
+        token = _idle_signal_context.set(marker)
+        try:
+            assert self.spider is not None  # typing
+            expected_ex = (DontCloseSpider, CloseSpider)
+            res = await self.signals.send_catch_log_async(
+                signals.spider_idle,
+                spider=self.spider,
+                dont_log=(*expected_ex, CancelledError, asyncio.CancelledError),
             )
-            assert isinstance(ex, CloseSpider)  # typing
-            _schedule_coro(self.close_spider_async(reason=ex.reason, error=ex.error))
+            detected_ex = {
+                ex: x for _, x in res for ex in expected_ex if isinstance(x, ex)
+            }
+            if DontCloseSpider in detected_ex:
+                return
+            if self.running and self.spider_is_idle():
+                default_reason = "start_error" if self._start_error else "finished"
+                ex = detected_ex.get(
+                    CloseSpider,
+                    CloseSpider(reason=default_reason, error=self._start_error),
+                )
+                assert isinstance(ex, CloseSpider)  # typing
+                await self.close_spider_async(reason=ex.reason, error=ex.error)
+        finally:
+            _idle_signal_context.reset(token)
 
     def close_spider(
         self,
@@ -1007,6 +1048,13 @@ class ExecutionEngine:
         assert self.spider is not None
         spider = self.spider
         self._transition_to(EngineState.SPIDER_CLOSING)
+        # An idle handler may close the spider itself.
+        idle_task = self._idle_signal_task
+        closing_from_idle = _idle_signal_context.get() is self._idle_signal_marker
+        if idle_task is not None and not closing_from_idle:
+            # Twisted can enter shutdown inline while building the signal's
+            # DeferredList. Cancel once the dispatch is waiting on that list.
+            call_later(0, idle_task.cancel)
         if self._start_request_processing_awaitable is not None:
             if (
                 not is_asyncio_available()
@@ -1105,6 +1153,10 @@ class ExecutionEngine:
             # method.
             return
         await self._finish_stop()
+        if idle_task is not None and closing_from_idle:
+            # Let the handler awaiting this close return before cancelling
+            # any idle handlers that are still running.
+            call_later(0, idle_task.cancel)
 
     async def _finish_stop(self) -> None:
         """Send :signal:`engine_stopped` and mark the engine as stopped."""

@@ -328,6 +328,9 @@ spider_idle
         * requests scheduled
         * items being processed in the item pipeline
 
+    .. versionchanged:: VERSION
+        Added support for :ref:`asynchronous handlers <signal-deferred>`.
+
     If the idle state persists after all handlers of this signal have finished,
     the engine starts closing the spider. After the spider has finished
     closing, the :signal:`spider_closed` signal is sent.
@@ -342,7 +345,7 @@ spider_idle
     accordingly (e.g. setting it to 'too_few_results' instead of
     'finished').
 
-    This signal does not support :ref:`asynchronous handlers <signal-deferred>`.
+    An explicit spider close may cancel pending asynchronous idle handlers.
 
     :param spider: the spider which has gone idle
     :type spider: :class:`~scrapy.Spider` object
