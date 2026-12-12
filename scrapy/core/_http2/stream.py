@@ -21,11 +21,13 @@ from scrapy.exceptions import (
 from scrapy.http.headers import Headers
 from scrapy.utils._download_handlers import (
     check_stop_download,
+    get_header_order,
     get_headers_warnsize_msg,
     get_maxsize_msg,
     get_warnsize,
     get_warnsize_msg,
     make_response,
+    sort_header_items,
 )
 from scrapy.utils.httpobj import urlparse_cached
 
@@ -259,11 +261,18 @@ class Stream:
                 (b":path", path.encode()),
             ]
 
+        regular_headers: list[tuple[bytes, bytes]] = []
         if b"Content-Length" not in self._request.headers:
-            headers.append((b"Content-Length", str(len(self._request.body)).encode()))
+            regular_headers.append(
+                (b"Content-Length", str(len(self._request.body)).encode())
+            )
 
-        headers.extend(self._request.headers.raw)
+        regular_headers.extend(self._request.headers.raw)
 
+        order = get_header_order(
+            self._request, self._protocol.metadata["default_header_order"]
+        )
+        headers += sort_header_items(regular_headers, order)
         return headers
 
     def initiate_request(self) -> None:

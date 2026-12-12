@@ -781,6 +781,9 @@ Default:
 The default headers used for Scrapy HTTP Requests. They're populated in the
 :class:`~scrapy.downloadermiddlewares.defaultheaders.DefaultHeadersMiddleware`.
 
+They are added after the headers that you set on a request. To change the
+order in which headers are sent, see :setting:`REQUEST_HEADER_ORDER`.
+
 .. caution:: Cookies set via the ``Cookie`` header are not considered by the
     :ref:`cookie middleware <cookies>`. If you need to set cookies for a
     request, use the :class:`Request.cookies <scrapy.Request>` parameter.
@@ -2211,6 +2214,42 @@ Adjust redirect request priority relative to original request:
 
 - **a positive priority adjust (default) means higher priority.**
 - a negative priority adjust means lower priority.
+
+.. setting:: REQUEST_HEADER_ORDER
+
+REQUEST_HEADER_ORDER
+--------------------
+
+.. versionadded:: VERSION
+
+Default: ``[]``
+
+The order in which built-in HTTP :ref:`download handlers
+<download-handlers-ref>` send request headers, as a list of header names.
+
+Headers are sent in the order they have in :attr:`Request.headers
+<scrapy.Request.headers>`, which is the order in which they were added. Headers
+that components add, like ``User-Agent`` added by
+:class:`~scrapy.downloadermiddlewares.useragent.UserAgentMiddleware`, usually
+come after the headers you set yourself. This setting lets you choose the
+final order:
+
+-   Headers listed here are sent first, in the listed order. Header names are
+    matched case-insensitively.
+
+-   Headers not listed here follow, in their original order.
+
+For example:
+
+.. code-block:: python
+
+    REQUEST_HEADER_ORDER = ["Host", "User-Agent", "Accept", "Accept-Language"]
+
+Set the :reqmeta:`request_header_order` request meta key to override this
+setting for a specific request.
+
+Download handlers also generate some headers, like ``Host``. See :ref:`where
+each handler puts them <generated-headers>`.
 
 .. setting:: RESPONSE_MAX_ACTIVE_SIZE
 

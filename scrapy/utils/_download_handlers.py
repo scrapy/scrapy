@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from http.cookiejar import CookieJar
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from twisted.internet.defer import CancelledError
 from twisted.internet.error import ConnectionRefusedError as TxConnectionRefusedError
@@ -27,10 +27,11 @@ from scrapy.exceptions import (
 )
 from scrapy.http import BodyFileResponse, Headers
 from scrapy.utils.log import logger
+from scrapy.utils.python import to_bytes
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator, Sequence
     from http.client import HTTPResponse
     from http.cookiejar import Cookie
     from ipaddress import IPv4Address, IPv6Address
@@ -222,3 +223,36 @@ def get_proxy_headers(request: Request) -> tuple[tuple[str, str], ...]:
             for name, value in Headers(proxy_headers).raw
         )
     )
+
+
+def normalize_header_order(names: Iterable[str | bytes]) -> tuple[bytes, ...]:
+    return tuple(to_bytes(name).lower() for name in names)
+
+
+def get_header_order(request: Request, default: tuple[bytes, ...]) -> tuple[bytes, ...]:
+    """Return the lowercase header order for *request*: its
+    :reqmeta:`request_header_order` if set, else *default*."""
+    order = request.meta.get("request_header_order")
+    if order is None:
+        return default
+    return normalize_header_order(order)
+
+
+_T = TypeVar("_T")
+
+
+def sort_header_items(
+    items: Iterable[tuple[bytes, _T]], order: Sequence[bytes]
+) -> list[tuple[bytes, _T]]:
+    """Sort ``(name, value)`` pairs so that names in *order* come first, in
+    that order, and other names follow in their original order.
+
+    Names are matched case-insensitively. *order* must be lowercase.
+    """
+    if not order:
+        return list(items)
+    rank: dict[bytes, int] = {}
+    for i, name in enumerate(order):
+        rank.setdefault(name, i)
+    unlisted = len(rank)
+    return sorted(items, key=lambda item: rank.get(item[0].lower(), unlisted))

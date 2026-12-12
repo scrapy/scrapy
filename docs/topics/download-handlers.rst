@@ -213,7 +213,7 @@ individual handler docs for more differences:
      - Skip bad
      - ``cryptography``
      - Needs a setting
-     - Capitalized
+     - As written
    * - :class:`Httpx <scrapy.core.downloader.handlers._httpx.HttpxDownloadHandler>`
      - asyncio, :ref:`httpx <extras>` extra
      - 1.1, 2
@@ -237,6 +237,31 @@ IPv6 with them, set it to ``scrapy.resolver.CachingHostnameResolver``.
 
 Because HTTP/2 requires lowercase header names, handlers only keep the case of
 your header names over HTTP/1.1.
+
+.. _generated-headers:
+
+All these handlers send request headers in the order set by
+:setting:`REQUEST_HEADER_ORDER`. They differ in where they put the headers that
+they generate instead of taking them from :attr:`Request.headers
+<scrapy.Request.headers>`:
+
+-   :class:`HTTP11
+    <scrapy.core.downloader.handlers.http11.HTTP11DownloadHandler>` generates
+    ``Host`` and ``Content-Length`` or ``Transfer-Encoding`` if you do not set
+    them. List them in :setting:`REQUEST_HEADER_ORDER` to control their
+    position. Otherwise, ``Content-Length`` and ``Transfer-Encoding`` go before
+    other unlisted headers, and ``Host`` goes last.
+
+-   :class:`H2 <scrapy.core.downloader.handlers.http2.H2DownloadHandler>`
+    generates ``Content-Length``, which you can also list. HTTP/2
+    pseudo-headers, like ``:method``, always go first.
+
+-   Other handlers decide where to put the headers they generate. To control
+    their position, set them yourself in :attr:`Request.headers
+    <scrapy.Request.headers>`.
+
+The request that opens an HTTPS tunnel through a proxy (``CONNECT``) keeps the
+order in which the handler builds it.
 
 You can find additional HTTP download handlers in the
 scrapy-download-handlers-incubator_ package. This package is made by the Scrapy
