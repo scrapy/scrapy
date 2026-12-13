@@ -11,3 +11,14 @@ from scrapy.http.response.text import TextResponse
 
 class HtmlResponse(TextResponse):
     __slots__ = ()
+
+    def sansbarrier_text(self) -> str:
+        """Extract plain text, recovering supported inline Sans AI runs.
+
+        .. versionadded:: VERSION
+
+        Requires ``Scrapy[sansbarrier]``. See :ref:`sansbarrier`.
+        """
+        from sansbarrier import Decoder  # noqa: PLC0415
+
+        return str(Decoder(max_fonts=0).extract_text(self.text))

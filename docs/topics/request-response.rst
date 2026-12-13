@@ -1605,6 +1605,34 @@ HtmlResponse objects
     which adds encoding auto-discovering support by looking into the HTML `meta
     http-equiv`_ attribute.  See :attr:`TextResponse.encoding`.
 
+    .. automethod:: HtmlResponse.sansbarrier_text()
+
+.. _sansbarrier:
+
+Extracting text from Sans AI HTML
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+`Sans AI <https://www.publicletters.co/index.php?page=sans-ai>`_ can display
+readable text using an embedded font while leaving private-use characters in
+text nodes. For HTML you have permission to process, install
+``Scrapy[sansbarrier]`` and call :meth:`HtmlResponse.sansbarrier_text` on a
+self-contained response with its inline styles intact:
+
+.. code-block:: python
+
+    def parse(self, response):
+        yield {"text": response.sansbarrier_text()}
+
+The result is plain text in document order, including for ordinary HTML.
+The method leaves the response and its selectors unchanged. It runs locally,
+without fetching fonts or evaluating scripts. Existing access and reuse
+restrictions still apply.
+
+A missing or ambiguous font in a recognized run raises
+``sansbarrier.DecodeError``. Unsupported formats may pass through unchanged.
+Prefer an accessible original. For untrusted fonts, isolate processing in a
+resource-limited worker; font parsing is synchronous.
+
 .. _meta http-equiv: https://www.w3schools.com/TAGS/att_meta_http_equiv.asp
 
 XmlResponse objects

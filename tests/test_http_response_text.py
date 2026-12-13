@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import codecs
 import gc
+import sys
 import weakref
 from typing import cast
 from unittest import mock
@@ -664,6 +665,32 @@ class TestTextResponse(TestResponseBase):
 
 class TestHtmlResponse(TestTextResponse):
     response_class = HtmlResponse
+
+    def test_without_sansbarrier(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(sys.modules, "sansbarrier", None)
+        response = HtmlResponse("https://example.com", body=b"<p>hello</p>")
+        assert response.css("p::text").get() == "hello"
+        with pytest.raises(ModuleNotFoundError, match="sansbarrier"):
+            response.sansbarrier_text()
+
+    def test_sansbarrier_text(self) -> None:
+        pytest.importorskip("sansbarrier")
+        body = b"<p>Caf\xe9 &amp; tea<br>2</p><script>ignored</script>"
+        response = HtmlResponse("https://example.com", body=body, encoding="latin1")
+        selector = response.selector
+        assert response.sansbarrier_text() == "Café & tea\n2"
+        assert response.body == body
+        assert response.text == body.decode("latin1")
+        assert response.selector is selector
+        assert response.css("script::text").get() == "ignored"
+
+    def test_sansbarrier_missing_font(self) -> None:
+        sansbarrier = pytest.importorskip("sansbarrier")
+        body = b'<p class="SansAIabcd">&#xe000;</p>'
+        response = HtmlResponse("https://example.com", body=body)
+        with pytest.raises(sansbarrier.DecodeError):
+            response.sansbarrier_text()
+        assert response.css("p::text").get() == "\ue000"
 
     def test_html_encoding(self):
         body = b"""<html><head><title>Some page</title>
