@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from typing import Any
+from urllib.parse import urlparse
+
 import pytest
 
+from scrapy.exceptions import ScrapyDeprecationWarning
+from scrapy.http import Request, Response
 from scrapy.linkextractors import IGNORED_EXTENSIONS
 from scrapy.spiders import Spider
 from scrapy.utils.url import (
@@ -38,6 +43,22 @@ def test_url_is_from_any_domain():
     )
     assert not url_is_from_any_domain(url, ["testdomain.com"])
     assert not url_is_from_any_domain(url + ".testdomain.com", ["testdomain.com"])
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.example.com/page",
+        b"https://www.example.com/page",
+        urlparse("https://www.example.com/page"),
+        Request("https://www.example.com/page"),
+        Response("https://www.example.com/page"),
+    ],
+    ids=["str", "bytes", "ParseResult", "Request", "Response"],
+)
+def test_url_is_from_any_domain_input_types(url: Any) -> None:
+    assert url_is_from_any_domain(url, ["example.com"])
+    assert not url_is_from_any_domain(url, ["example.org"])
 
 
 def test_url_is_from_spider():
@@ -80,7 +101,7 @@ def test_url_is_from_spider_with_allowed_domains_property():
         name = "myspider"
 
         @property
-        def allowed_domains(self):
+        def allowed_domains(self):  # type: ignore[override]
             return ["example.org"]
 
     with pytest.warns(UserWarning, match="allowed_domains is a property"):
@@ -103,66 +124,11 @@ def test_url_has_any_extension(url: str, expected: bool) -> None:
     assert url_has_any_extension(url, deny_extensions) is expected
 
 
-@pytest.mark.parametrize(
-    ("url", "expected"),
-    [
-        ("www.example.com", "http://www.example.com"),
-        ("example.com", "http://example.com"),
-        ("www.example.com/some/page.html", "http://www.example.com/some/page.html"),
-        ("www.example.com:80", "http://www.example.com:80"),
-        ("www.example.com/some/page#frag", "http://www.example.com/some/page#frag"),
-        ("www.example.com/do?a=1&b=2&c=3", "http://www.example.com/do?a=1&b=2&c=3"),
-        (
-            "username:password@www.example.com",
-            "http://username:password@www.example.com",
-        ),
-        (
-            "username:password@www.example.com:80/some/page/do?a=1&b=2&c=3#frag",
-            "http://username:password@www.example.com:80/some/page/do?a=1&b=2&c=3#frag",
-        ),
-        ("http://www.example.com", "http://www.example.com"),
-        ("http://example.com", "http://example.com"),
-        (
-            "http://www.example.com/some/page.html",
-            "http://www.example.com/some/page.html",
-        ),
-        ("http://www.example.com:80", "http://www.example.com:80"),
-        (
-            "http://www.example.com/some/page#frag",
-            "http://www.example.com/some/page#frag",
-        ),
-        (
-            "http://www.example.com/do?a=1&b=2&c=3",
-            "http://www.example.com/do?a=1&b=2&c=3",
-        ),
-        (
-            "http://username:password@www.example.com",
-            "http://username:password@www.example.com",
-        ),
-        (
-            "http://username:password@www.example.com:80/some/page/do?a=1&b=2&c=3#frag",
-            "http://username:password@www.example.com:80/some/page/do?a=1&b=2&c=3#frag",
-        ),
-        ("//www.example.com", "http://www.example.com"),
-        ("//example.com", "http://example.com"),
-        ("//www.example.com/some/page.html", "http://www.example.com/some/page.html"),
-        ("//www.example.com:80", "http://www.example.com:80"),
-        ("//www.example.com/some/page#frag", "http://www.example.com/some/page#frag"),
-        ("//www.example.com/do?a=1&b=2&c=3", "http://www.example.com/do?a=1&b=2&c=3"),
-        (
-            "//username:password@www.example.com",
-            "http://username:password@www.example.com",
-        ),
-        (
-            "//username:password@www.example.com:80/some/page/do?a=1&b=2&c=3#frag",
-            "http://username:password@www.example.com:80/some/page/do?a=1&b=2&c=3#frag",
-        ),
-        ("https://www.example.com", "https://www.example.com"),
-        ("ftp://www.example.com", "ftp://www.example.com"),
-    ],
-)
-def test_add_http_if_no_scheme(url: str, expected: str) -> None:
-    assert add_http_if_no_scheme(url) == expected
+def test_add_http_if_no_scheme_deprecated() -> None:
+    with pytest.warns(
+        ScrapyDeprecationWarning, match="use w3lib.url.add_http_if_no_scheme"
+    ):
+        assert add_http_if_no_scheme("www.example.com") == "http://www.example.com"
 
 
 @pytest.mark.parametrize(

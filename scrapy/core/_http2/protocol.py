@@ -4,7 +4,7 @@ import ipaddress
 import itertools
 import logging
 from collections import deque
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from h2.config import H2Configuration
 from h2.connection import H2Connection
@@ -20,7 +20,7 @@ from h2.events import (
     UnknownFrameReceived,
     WindowUpdated,
 )
-from h2.exceptions import FrameTooLargeError, H2Error
+from h2.exceptions import DenialOfServiceError, FrameTooLargeError, H2Error
 from h2.settings import SettingCodes
 from twisted.internet.interfaces import (
     IAddress,
@@ -33,10 +33,11 @@ from twisted.protocols.policies import TimeoutMixin
 from zope.interface import implementer
 
 from scrapy.core._http2.stream import Stream, StreamCloseReason
-from scrapy.exceptions import DownloadTimeoutError
+from scrapy.exceptions import DownloadTimeoutError, ResponseHeadersTooLargeError
 from scrapy.http import Request, Response
+from scrapy.utils._download_handlers import get_headers_maxsize_msg
+from scrapy.utils._ssl import _log_ssl_conn_debug_info
 from scrapy.utils.deprecate import warn_on_deprecated_spider_attribute
-from scrapy.utils.ssl import _log_ssl_conn_debug_info
 
 if TYPE_CHECKING:
     from ipaddress import IPv4Address, IPv6Address
@@ -84,8 +85,6 @@ class MethodNotAllowed405(H2Error):
 
 @implementer(IHandshakeListener)
 class H2ClientProtocol(Protocol, TimeoutMixin):
-    IDLE_TIMEOUT = 240
-
     def __init__(
         self,
         uri: URI,
@@ -107,9 +106,33 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
         self._crawler: Crawler = crawler
         self._conn_lost_deferred: Deferred[None] = conn_lost_deferred
         self._tls_verbose_logging: bool = tls_verbose_logging
+        self._idle_timeout: float = crawler.settings.getfloat(
+            "CONNECTION_KEEPALIVE_TIMEOUT"
+        )
+        self.closing: bool = False
 
-        config = H2Configuration(client_side=True, header_encoding="utf-8")
+        config = H2Configuration(client_side=True)
         self.conn = H2Connection(config=config)
+
+        # Unlike HTTP/1.1, where we count the bytes of the response head as
+        # they come from the wire, HTTP/2 uses the accounting that RFC 9113
+        # §6.5.2 defines for SETTINGS_MAX_HEADER_LIST_SIZE: the uncompressed
+        # size of every header field plus 32 bytes of overhead each. Web
+        # browsers use the same limit for both protocols despite that
+        # difference, so we do the same.
+        self._headers_maxsize: int = crawler.settings.getint("DOWNLOAD_HEADERS_MAXSIZE")
+        # SETTINGS values are 32-bit, so the maximum stands for "no limit".
+        max_header_list_size = self._headers_maxsize or 2**32 - 1
+        # local_settings is what we advertise to the remote peer, while the
+        # decoder is what enforces the limit on the headers we do receive.
+        self.conn.local_settings.max_header_list_size = max_header_list_size
+        # Setting a value only queues it; acknowledging it here, before the
+        # connection is initiated, makes the initial SETTINGS frame carry it.
+        self.conn.local_settings.acknowledge()
+        self.conn.decoder.max_header_list_size = max_header_list_size
+        self.headers_warnsize: int = crawler.settings.getint(
+            "DOWNLOAD_HEADERS_WARNSIZE"
+        )
 
         # ID of the next request stream
         # Following the convention - 'Streams initiated by a client MUST
@@ -193,6 +216,8 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
         stream = self.streams.pop(stream_id)
         self.metadata["active_streams"] -= 1
         self._send_pending_requests()
+        if not self._idle_timeout and not self.metadata["active_streams"]:
+            self._close_idle()
         return stream
 
     def _new_stream(self, request: Request, spider: Spider) -> Stream:
@@ -252,7 +277,7 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
         sending some data now: we should open with the connection preamble.
         """
         # Initialize the timeout
-        self.setTimeout(self.IDLE_TIMEOUT)  # type: ignore[no-untyped-call]
+        self.setTimeout(self._idle_timeout or None)  # type: ignore[no-untyped-call]
 
         assert self.transport is not None  # typing
         destination = self.transport.getPeer()
@@ -268,9 +293,15 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
     def _lose_connection_with_error(self, errors: list[BaseException]) -> None:
         """Helper function to lose the connection with the error sent as a
         reason"""
+        self.closing = True
         self._conn_lost_errors.extend(errors)
         assert self.transport is not None  # typing
         self.transport.loseConnection()
+
+    def _close_idle(self) -> None:
+        self.conn.close_connection(error_code=ErrorCodes.NO_ERROR)
+        self._write_to_transport()
+        self._lose_connection_with_error([])
 
     def handshakeCompleted(self) -> None:
         """
@@ -310,6 +341,22 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
             events = self.conn.receive_data(data)
             self._handle_events(events)
         except H2Error as e:
+            if isinstance(e, DenialOfServiceError):
+                # h2 only raises this when the remote peer disregards the
+                # SETTINGS_MAX_HEADER_LIST_SIZE that we advertised.
+                self._lose_connection_with_error(
+                    [
+                        ResponseHeadersTooLargeError(
+                            get_headers_maxsize_msg(
+                                None,
+                                self._headers_maxsize,
+                                self.metadata["uri"].toBytes().decode(),
+                            )
+                        )
+                    ]
+                )
+                return
+
             if isinstance(e, FrameTooLargeError):
                 # hyper-h2 does not drop the connection in this scenario, we
                 # need to abort the connection manually.
@@ -346,7 +393,7 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
         self._lose_connection_with_error(
             [
                 DownloadTimeoutError(
-                    f"Connection was IDLE for more than {self.IDLE_TIMEOUT}s"
+                    f"Connection was IDLE for more than {self._idle_timeout}s"
                 )
             ]
         )
@@ -358,7 +405,8 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
         # Cancel the timeout if not done yet
         self.setTimeout(None)  # type: ignore[no-untyped-call]
 
-        self._conn_lost_errors.append(reason)
+        assert reason.value is not None
+        self._conn_lost_errors.append(reason.value)
 
         # Notify the connection pool instance such that no new requests are
         # sent over current connection
@@ -399,7 +447,7 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
             elif isinstance(event, SettingsAcknowledged):
                 self.settings_acknowledged(event)
             elif isinstance(event, UnknownFrameReceived):
-                logger.warning("Unknown frame received: %s", event.frame)
+                logger.warning(f"Unknown frame received: type {event.frame.type}")
 
     # Event handler functions starts here
     def connection_terminated(self, event: ConnectionTerminated) -> None:
@@ -421,7 +469,7 @@ class H2ClientProtocol(Protocol, TimeoutMixin):
         except KeyError:
             pass  # We ignore server-initiated events
         else:
-            stream.receive_headers(cast("list[tuple[str, str]]", event.headers))
+            stream.receive_headers(event.headers)
 
     def settings_acknowledged(self, event: SettingsAcknowledged) -> None:
         self.metadata["settings_acknowledged"] = True

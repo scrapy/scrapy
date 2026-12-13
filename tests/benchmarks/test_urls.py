@@ -20,8 +20,9 @@ RESPONSE_URL = "https://www.example.com/catalogue/page-1.html"
 
 # Links that each scenario returns for the benchmark page. They are fewer than
 # the anchors of the page because links to images, to other non-crawlable files
-# and to non-HTTP schemes are rejected, and, except in the scenario that keeps
-# duplicates, because the links that the navigation repeats are collapsed.
+# and with schemes other than HTTP and HTTPS are rejected, and, except in the
+# scenario that keeps duplicates, because the links that the navigation repeats
+# are collapsed.
 LINKS = 63
 DUPLICATE_LINKS = 88
 CANONICAL_LINKS = 60

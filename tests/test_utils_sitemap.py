@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from scrapy.exceptions import ScrapyDeprecationWarning
-from scrapy.utils.sitemap import Sitemap, sitemap_urls_from_robots
+from scrapy.utils._sitemap import Sitemap, sitemap_urls_from_robots
 
 
 def test_sitemap():
@@ -339,3 +339,19 @@ def test_sitemap_non_string_tag():
     """
     results = list(Sitemap(b"<url>&k;"))
     assert results == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"   \n  ",
+        b"<!-- a comment -->",
+        b"\n<!-- one -->\n<!-- two -->\n",
+        b"not xml at all",
+        b"<?xml version='1.0' encoding='UTF-8'?>",
+    ],
+)
+def test_sitemap_without_root_element(body: bytes) -> None:
+    s = Sitemap(body)
+    assert s.type == ""
+    assert list(s) == []

@@ -4,7 +4,7 @@
 Add-ons
 =======
 
-Scrapy's add-on system is a framework which unifies managing and configuring
+Scrapy's add-on system is a framework that unifies managing and configuring
 components that extend Scrapy's core functionality, such as middlewares,
 extensions, or pipelines. It provides users with a plug-and-play experience in
 Scrapy extension management, and grants extensive configuration control to
@@ -77,7 +77,7 @@ usually best to leave its priority unchanged. For example, when editing a
 
 If the ``update_settings`` method raises
 :exc:`scrapy.exceptions.NotConfigured`, the add-on will be skipped. This makes
-it easy to enable an add-on only when some conditions are met.
+it easy to enable an add-on only when certain conditions are met.
 
 Fallbacks
 ---------
@@ -125,7 +125,7 @@ Set some basic configuration:
     class MyAddon:
         def update_settings(self, settings):
             settings.set("DNSCACHE_ENABLED", True, "addon")
-            settings.remove_from_list("METAREFRESH_IGNORE_TAGS", "noscript")
+            settings.remove_from_list("RETRY_HTTP_CODES", 429)
             settings.setdefault_in_component_priority_dict(
                 "ITEM_PIPELINES", MyPipeline, 200
             )
@@ -140,6 +140,19 @@ Set some basic configuration:
     and
     :meth:`~scrapy.settings.BaseSettings.setdefault_in_component_priority_dict`
     to avoid mistakes.
+
+Log the versions of the packages the add-on uses, unless the user has set
+:setting:`LOG_VERSIONS`:
+
+.. code-block:: python
+
+    from scrapy.settings import SETTINGS_PRIORITIES
+
+
+    class MyAddon:
+        def update_settings(self, settings):
+            if settings.getpriority("LOG_VERSIONS") == SETTINGS_PRIORITIES["default"]:
+                settings.add_to_list("LOG_VERSIONS", "boto")
 
 Check dependencies:
 

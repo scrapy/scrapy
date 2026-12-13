@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import re
 import warnings
 from http.cookies import SimpleCookie
-from shlex import split
+from shlex import quote, split
 from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlparse
 
@@ -22,7 +23,6 @@ class DataAction(argparse.Action):
         option_string: str | None = None,
     ) -> None:
         value = str(values)
-        value = value.removeprefix("$")
         # curl merges repeated -d/--data/--data-raw options into a single body
         # joined with "&"; mirror that instead of keeping only the last one.
         previous = getattr(namespace, self.dest, None)
@@ -61,15 +61,21 @@ for argument in safe_to_ignore_arguments:
 
 def _parse_headers_and_cookies(
     parsed_args: argparse.Namespace,
-) -> tuple[list[tuple[str, bytes]], dict[str, str]]:
-    headers: list[tuple[str, bytes]] = []
+) -> tuple[list[tuple[str, str | bytes | None]], dict[str, str]]:
+    headers: list[tuple[str, str | bytes | None]] = []
     cookies: dict[str, str] = {}
     for header in parsed_args.headers or ():
-        name, val = header.split(":", 1)
+        val: str | None
+        if ":" in header:
+            name, val = header.split(":", 1)
+            val = val.strip() or None
+        elif header.endswith(";") and header[:-1].strip():
+            name, val = header[:-1], ""
+        else:
+            continue
         name = name.strip()
-        val = val.strip()
         if name.title() == "Cookie":
-            for name, morsel in SimpleCookie(val).items():
+            for name, morsel in SimpleCookie(val or "").items():
                 cookies[name] = morsel.value
         else:
             headers.append((name, val))
@@ -83,10 +89,105 @@ def _parse_headers_and_cookies(
             cookies[name] = morsel.value
 
     if parsed_args.auth:
-        user, password = parsed_args.auth.split(":", 1)
+        user, _, password = parsed_args.auth.partition(":")
         headers.append(("Authorization", basic_auth_header(user, password)))
 
     return headers, cookies
+
+
+_ANSI_C_QUOTED_RE = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.DOTALL)
+# https://www.gnu.org/software/bash/manual/html_node/ANSI_002dC-Quoting.html
+_ANSI_C_ESCAPE_RE = re.compile(
+    r"\\(?:([abeEfnrtv\\'\"?])|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|c(\\\\?|.))"
+    # A run of octal and hex escapes, each of them a byte.
+    r"|((?:\\(?:[0-7]{1,3}|x[0-9A-Fa-f]{1,2}))+)",
+    re.DOTALL,
+)
+_ANSI_C_SIMPLE_ESCAPES = {
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "E": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+}
+# Maps the surrogates that the surrogateescape error handler uses for
+# undecodable bytes to the Latin-1 characters of those bytes.
+_SURROGATE_ESCAPES_TO_LATIN1 = {0xDC00 + byte: byte for byte in range(0x80, 0x100)}
+
+
+def _decode_ansi_c_escape(match: re.Match[str]) -> str:
+    simple, short_unicode, long_unicode, control, byte_escapes = match.groups()
+    if simple is not None:
+        return _ANSI_C_SIMPLE_ESCAPES.get(simple, simple)
+    if control is not None:
+        # \c\\ counts as \c followed by a single backslash.
+        return "\x7f" if control == "?" else chr(ord(control[0]) & 0x1F)
+    if byte_escapes is not None:
+        data = bytes(
+            int(escape[1:], 16) if escape[0] == "x" else int(escape, 8) & 0xFF
+            for escape in byte_escapes.split("\\")[1:]
+        )
+        # Bash (printf %q) writes non-ASCII characters as their UTF-8 bytes,
+        # while Firefox writes characters below U+0100 as \xHH, so bytes that
+        # are not valid UTF-8 are read as Latin-1.
+        return data.decode("utf-8", "surrogateescape").translate(
+            _SURROGATE_ESCAPES_TO_LATIN1
+        )
+    return chr(int(short_unicode or long_unicode, 16))
+
+
+def _decode_ansi_c_string(value: str) -> str:
+    """Decode *value*, the contents of a Bash ``$'...'`` string."""
+    decoded = _ANSI_C_ESCAPE_RE.sub(_decode_ansi_c_escape, value)
+    # Bash cuts the string at the first NUL byte.
+    decoded = decoded.partition("\0")[0]
+    # Firefox writes characters above U+FFFF as a UTF-16 surrogate pair of
+    # \u escapes; join them, and fail on unpaired surrogates.
+    return decoded.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+
+
+def _normalize_curl_command(curl_command: str) -> str:
+    """Replace Bash ANSI-C quoted strings with their value quoted for shlex."""
+    result: list[str] = []
+    in_single_quote = False
+    in_double_quote = False
+    escaped = False
+
+    i = 0
+    while i < len(curl_command):
+        char = curl_command[i]
+
+        if escaped:
+            result.append(char)
+            escaped = False
+        elif char == "\\" and not in_single_quote:
+            result.append(char)
+            escaped = True
+        elif char == "'" and not in_double_quote:
+            in_single_quote = not in_single_quote
+            result.append(char)
+        elif char == '"' and not in_single_quote:
+            in_double_quote = not in_double_quote
+            result.append(char)
+        elif (
+            char == "$"
+            and not in_single_quote
+            and not in_double_quote
+            and (match := _ANSI_C_QUOTED_RE.match(curl_command, i))
+        ):
+            result.append(quote(_decode_ansi_c_string(match[1])))
+            i = match.end()
+            continue
+        else:
+            result.append(char)
+
+        i += 1
+
+    return "".join(result)
 
 
 def curl_to_request_kwargs(
@@ -101,9 +202,9 @@ def curl_to_request_kwargs(
     :return: dictionary of Request kwargs
     """
 
-    curl_args = split(curl_command)
+    curl_args = split(_normalize_curl_command(curl_command))
 
-    if curl_args[0] != "curl":
+    if not curl_args or curl_args[0] != "curl":
         raise ValueError('A curl command must start with "curl"')
 
     parsed_args, argv = curl_parser.parse_known_args(curl_args[1:])

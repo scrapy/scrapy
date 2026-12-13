@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gc
+import weakref
 from collections.abc import AsyncIterator, Iterable
 from inspect import isasyncgen
 from typing import TYPE_CHECKING, Any, cast
@@ -8,14 +10,14 @@ from unittest import mock
 import pytest
 from twisted.internet import defer
 
-from scrapy.core.spidermw import SpiderMiddlewareManager
+from scrapy.core._spidermw import SpiderMiddlewareManager
 from scrapy.exceptions import ScrapyDeprecationWarning, _InvalidOutput
 from scrapy.http import Request, Response
 from scrapy.spiders import Spider
-from scrapy.utils.asyncgen import collect_asyncgen
 from scrapy.utils.asyncio import call_later
 from scrapy.utils.defer import maybe_deferred_to_future
 from scrapy.utils.misc import build_from_crawler
+from scrapy.utils.python import _collect_asyncgen
 from scrapy.utils.spider import DefaultSpider
 from scrapy.utils.test import get_crawler
 from tests.utils.decorators import coroutine_test
@@ -75,13 +77,13 @@ class TestProcessSpiderExceptionInvalidOutput(TestSpiderMiddleware):
         class RaiseExceptionProcessSpiderOutputMiddleware:
             async def process_spider_output(self, response, result):
                 raise RuntimeError
-                yield  # pylint: disable=unreachable
+                yield
 
         self.mwman._add_middleware(InvalidProcessSpiderOutputExceptionMiddleware())
         self.mwman._add_middleware(RaiseExceptionProcessSpiderOutputMiddleware())
         it = await self._scrape_response()
         with pytest.raises(_InvalidOutput):
-            await collect_asyncgen(it)
+            await _collect_asyncgen(it)
 
 
 class TestProcessSpiderExceptionReRaise(TestSpiderMiddleware):
@@ -102,7 +104,27 @@ class TestProcessSpiderExceptionReRaise(TestSpiderMiddleware):
         self.mwman._add_middleware(RaiseExceptionProcessSpiderOutputMiddleware())
         it = await self._scrape_response()
         with pytest.raises(ZeroDivisionError):
-            await collect_asyncgen(it)
+            await _collect_asyncgen(it)
+
+    @coroutine_test
+    async def test_response_refcounting(self):
+        class RaiseExceptionProcessSpiderOutputMiddleware:
+            async def process_spider_output(self, response, result):
+                1 / 0
+                yield
+
+        self.mwman._add_middleware(RaiseExceptionProcessSpiderOutputMiddleware())
+        it = await self._scrape_response()
+        ref = weakref.ref(self.response)
+        del self.response
+        gc.disable()
+        try:
+            with pytest.raises(ZeroDivisionError):
+                await _collect_asyncgen(it)
+            del it
+            assert ref() is None
+        finally:
+            gc.enable()
 
 
 class TestBaseAsyncSpiderMiddleware(TestSpiderMiddleware):
@@ -152,7 +174,7 @@ class TestBaseAsyncSpiderMiddleware(TestSpiderMiddleware):
     ) -> None:
         result = await self._get_middleware_result(*mw_classes, start_index=start_index)
         assert isinstance(result, AsyncIterator)
-        result_list = await collect_asyncgen(result)
+        result_list = await _collect_asyncgen(result)
         assert len(result_list) == self.RESULT_COUNT
         assert isinstance(result_list[0], self.ITEM_TYPE)
 
@@ -275,7 +297,7 @@ class TestProcessStartSimple(TestBaseAsyncSpiderMiddleware):
         """Simple mw"""
         start = await self._get_processed_start(self.MW_SIMPLE)
         assert isasyncgen(start)
-        start_list = await collect_asyncgen(start)
+        start_list = await _collect_asyncgen(start)
         assert len(start_list) == self.RESULT_COUNT
         assert isinstance(start_list[0], self.ITEM_TYPE)
 
@@ -473,7 +495,7 @@ class TestDeprecatedSpiderArg(TestSpiderMiddleware):
         ):
             self.mwman._add_middleware(DeprecatedSpiderArgMiddleware1())
         it = await self._scrape_response()
-        await collect_asyncgen(it)
+        await _collect_asyncgen(it)
 
     @coroutine_test
     async def test_deprecated_mwman_spider_arg(self):
@@ -497,3 +519,19 @@ class TestDeprecatedSpiderArg(TestSpiderMiddleware):
             r" is deprecated, SpiderMiddlewareManager should be instantiated with a Crawler",
         ):
             await mwman.process_start(DefaultSpider())
+
+    @coroutine_test
+    async def test_scrape_response_no_crawler(self):
+        with pytest.warns(
+            ScrapyDeprecationWarning,
+            match=r"MiddlewareManager.__init__\(\) was called without the crawler argument",
+        ):
+            mwman = SpiderMiddlewareManager()
+
+        async def scrape_func(
+            response: Response | Failure, request: Request
+        ) -> Iterable[Any]:
+            return []
+
+        with pytest.raises(RuntimeError, match="created without a crawler"):
+            await mwman.scrape_response_async(scrape_func, self.response, self.request)
