@@ -5,11 +5,9 @@ import pprint
 import re
 import sys
 import warnings
-from collections.abc import Awaitable, Iterator, MutableMapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import MutableMapping
 from logging.config import dictConfig
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from twisted.internet import asyncioreactor
 from twisted.python import log as twisted_log
@@ -19,6 +17,7 @@ import scrapy
 from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.settings import Settings
 from scrapy.utils._colorize import tty_supports_color
+from scrapy.utils._crawler_context import _active_crawler
 from scrapy.utils._versions import get_versions
 from scrapy.utils.misc import load_object
 
@@ -30,32 +29,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-
-_T = TypeVar("_T")
-
-_log_crawler: ContextVar[Crawler | None] = ContextVar("log_crawler", default=None)
-
-
-@contextmanager
-def log_crawler(crawler: Crawler) -> Iterator[None]:
-    token = _log_crawler.set(crawler)
-    try:
-        yield
-    finally:
-        _log_crawler.reset(token)
-
-
-async def log_crawler_awaitable(crawler: Crawler, awaitable: Awaitable[_T]) -> _T:
-    previous_crawler = get_log_crawler()
-    _log_crawler.set(crawler)
-    try:
-        return await awaitable
-    finally:
-        _log_crawler.set(previous_crawler)
-
-
-def get_log_crawler() -> Crawler | None:
-    return _log_crawler.get()
 
 
 def failure_to_exc_info(
@@ -347,13 +320,10 @@ class LogCounterHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         record_crawler = getattr(record, "crawler", None)
-
-        record_spider = getattr(record, "spider", None)
         if record_crawler is None:
-            record_crawler = getattr(record_spider, "crawler", None)
-
+            record_crawler = getattr(getattr(record, "spider", None), "crawler", None)
         if record_crawler is None:
-            record_crawler = get_log_crawler()
+            record_crawler = _active_crawler.get()
 
         if record_crawler is not None and record_crawler is not self.crawler:
             return
