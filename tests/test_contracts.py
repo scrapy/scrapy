@@ -6,6 +6,7 @@ from unittest import TestCase, TextTestResult, TextTestRunner
 import pytest
 from twisted.python import failure
 
+from scrapy import signals
 from scrapy.contracts import Contract, ContractsManager
 from scrapy.contracts.default import (
     CallbackKeywordArgumentsContract,
@@ -1005,6 +1006,55 @@ class TestCustomContractPrePostProcess:
 
         assert self.results.errors
         assert self.results.stopped_tests.count(contract.testcase_post) == 1
+
+    @pytest.mark.parametrize(
+        ("contract_cls", "hook", "exception"),
+        [
+            (PreProcessAssertionFailContract, "pre", AssertionError),
+            (PreProcessErrorContract, "pre", ValueError),
+            (PostProcessErrorContract, "post", ValueError),
+        ],
+    )
+    def test_contract_failed_signal(self, contract_cls, hook, exception):
+        crawler = get_crawler(DemoSpider)
+        spider = DemoSpider.from_crawler(crawler)
+        received = []
+
+        def handler(spider, failure):
+            received.append((spider, failure))
+
+        crawler.signals.connect(handler, signals.contract_failed)
+        contract = contract_cls(spider.returns_request)
+        conman = ContractsManager([UrlContract, ReturnsContract])
+
+        request = _request(conman, spider.returns_request, self.results)
+        if hook == "pre":
+            contract.add_pre_hook(request, self.results)
+        else:
+            contract.add_post_hook(request, self.results)
+        _call(request, ResponseMock())
+
+        assert len(received) == 1
+        assert received[0][0] is spider
+        assert received[0][1].check(exception)
+
+    def test_contract_failed_signal_not_sent_on_success(self):
+        crawler = get_crawler(DemoSpider)
+        spider = DemoSpider.from_crawler(crawler)
+        received = []
+
+        def handler(spider, failure):
+            received.append((spider, failure))
+
+        crawler.signals.connect(handler, signals.contract_failed)
+        contract = PreProcessSuccessContract(spider.returns_request)
+        conman = ContractsManager([UrlContract, ReturnsContract])
+
+        request = _request(conman, spider.returns_request, self.results)
+        contract.add_pre_hook(request, self.results)
+        _call(request, ResponseMock())
+
+        assert not received
 
 
 class LegacyHookContract(Contract):

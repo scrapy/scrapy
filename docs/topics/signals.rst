@@ -379,6 +379,27 @@ spider_error
     :param spider: the spider which raised the exception
     :type spider: :class:`~scrapy.Spider` object
 
+contract_failed
+~~~~~~~~~~~~~~~
+
+.. signal:: contract_failed
+.. function:: contract_failed(spider, failure)
+
+    Sent when a spider contract fails or raises an error while running
+    :command:`check`. This can be used to log or report contract failures
+    from an extension or from spider code.
+
+    .. versionadded:: VERSION
+
+    This signal does not support :ref:`asynchronous handlers
+    <signal-deferred>`.
+
+    :param spider: the spider whose contract failed
+    :type spider: :class:`~scrapy.Spider` object
+
+    :param failure: the exception raised by the contract
+    :type failure: twisted.python.failure.Failure
+
 spider_state_loaded
 ~~~~~~~~~~~~~~~~~~~
 

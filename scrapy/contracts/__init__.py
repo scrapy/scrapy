@@ -10,6 +10,9 @@ from types import CoroutineType
 from typing import TYPE_CHECKING, Any, ClassVar
 from unittest import TestCase, TestResult
 
+from twisted.python.failure import Failure
+
+from scrapy import signals
 from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.http import Request, Response
 from scrapy.utils.misc import arg_to_iter
@@ -17,8 +20,6 @@ from scrapy.utils.python import _collect_asyncgen, get_spec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-    from twisted.python.failure import Failure
 
     from scrapy import Spider
 
@@ -51,18 +52,31 @@ def _run_hook(
     value: Any,
     testcase: TestCase,
     results: TestResult,
+    spider: Spider | None = None,
 ) -> None:
     try:
         results.startTest(testcase)
         process(value)
     except AssertionError:
         results.addFailure(testcase, sys.exc_info())
+        _send_contract_failed(spider)
     except Exception:
         results.addError(testcase, sys.exc_info())
+        _send_contract_failed(spider)
     else:
         results.addSuccess(testcase)
     finally:
         results.stopTest(testcase)
+
+
+def _send_contract_failed(spider: Spider | None) -> None:
+    crawler = getattr(spider, "crawler", None)
+    if crawler is not None:
+        crawler.signals.send_catch_log(
+            signal=signals.contract_failed,
+            spider=spider,
+            failure=Failure(),
+        )
 
 
 class Contract:
@@ -92,6 +106,7 @@ class Contract:
         self.testcase_pre = _create_testcase(method, f"@{self.name} pre-hook")
         self.testcase_post = _create_testcase(method, f"@{self.name} post-hook")
         self.args: tuple[str, ...] = args
+        self._spider: Spider | None = getattr(method, "__self__", None)
 
     def add_pre_hook(self, request: Request, results: TestResult) -> Request:
         if hasattr(self, "pre_process"):
@@ -106,7 +121,7 @@ class Contract:
                 async def async_wrapper(
                     response: Response, **cb_kwargs: Any
                 ) -> list[Any]:
-                    _run_hook(pre_process, response, testcase, results)
+                    _run_hook(pre_process, response, testcase, results, self._spider)
                     return await _collect_async(cb(response, **cb_kwargs))
 
                 request.callback = async_wrapper
@@ -114,7 +129,7 @@ class Contract:
 
                 @wraps(cb)
                 def wrapper(response: Response, **cb_kwargs: Any) -> list[Any]:
-                    _run_hook(pre_process, response, testcase, results)
+                    _run_hook(pre_process, response, testcase, results, self._spider)
                     return _collect(cb(response, **cb_kwargs))
 
                 request.callback = wrapper
@@ -135,7 +150,7 @@ class Contract:
                     response: Response, **cb_kwargs: Any
                 ) -> list[Any]:
                     output = await _collect_async(cb(response, **cb_kwargs))
-                    _run_hook(post_process, output, testcase, results)
+                    _run_hook(post_process, output, testcase, results, self._spider)
                     return output
 
                 request.callback = async_wrapper
@@ -144,7 +159,7 @@ class Contract:
                 @wraps(cb)
                 def wrapper(response: Response, **cb_kwargs: Any) -> list[Any]:
                     output = _collect(cb(response, **cb_kwargs))
-                    _run_hook(post_process, output, testcase, results)
+                    _run_hook(post_process, output, testcase, results, self._spider)
                     return output
 
                 request.callback = wrapper
