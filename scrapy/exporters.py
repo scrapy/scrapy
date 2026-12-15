@@ -10,7 +10,7 @@ import marshal
 import pickle
 import pprint
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from io import BytesIO, TextIOWrapper
 from typing import TYPE_CHECKING, Any
 from xml.sax.saxutils import XMLGenerator
@@ -57,6 +57,8 @@ class BaseItemExporter(ABC):
         self.fields_to_export: Mapping[str, str] | Iterable[str] | None = options.pop(
             "fields_to_export", None
         )
+        if isinstance(self.fields_to_export, Iterator):
+            self.fields_to_export = tuple(self.fields_to_export)
         self.export_empty_fields: bool = options.pop("export_empty_fields", False)
         self.indent: int | None = options.pop("indent", None)
         if not dont_fail and options:

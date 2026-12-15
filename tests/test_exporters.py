@@ -350,6 +350,15 @@ class TestCsvItemExporter(TestBaseItemExporter):
         del ie  # See the first “del self.ie” in this file for context.
         self.assertCsvEqual(fp.getvalue(), expected)
 
+    def test_fields_to_export_iterator(self) -> None:
+        output = BytesIO()
+        exporter = CsvItemExporter(output, fields_to_export=iter(["name", "age"]))
+        exporter.start_exporting()
+        exporter.export_item({"age": 22, "name": "John"})
+        exporter.export_item({"age": 30, "name": "Alice"})
+        exporter.finish_exporting()
+        assert output.getvalue() == b"name,age\r\nJohn,22\r\nAlice,30\r\n"
+
     def test_header_export_all(self):
         self.assertExportResult(
             item=self.i,
