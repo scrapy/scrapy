@@ -670,6 +670,10 @@ class TestJsonItemExporter(TestJsonLinesItemExporter):
     def test_two_items(self):
         self.assertTwoItemsExported(self.i)
 
+    def test_two_items_with_field_iterator(self) -> None:
+        self.ie = self._get_exporter(fields_to_export=iter(["name", "age"]))
+        self.assertTwoItemsExported(self.i)
+
     def test_two_dict_items(self):
         self.assertTwoItemsExported(ItemAdapter(self.i).asdict())
 
