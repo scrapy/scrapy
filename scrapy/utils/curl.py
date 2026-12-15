@@ -44,6 +44,8 @@ curl_parser.add_argument("-X", "--request", dest="method")
 curl_parser.add_argument("-b", "--cookie", dest="cookies", action="append")
 curl_parser.add_argument("-d", "--data", "--data-raw", dest="data", action=DataAction)
 curl_parser.add_argument("-u", "--user", dest="auth")
+curl_parser.add_argument("-A", "--user-agent")
+curl_parser.add_argument("-e", "--referer")
 
 
 safe_to_ignore_arguments = [
@@ -229,6 +231,15 @@ def curl_to_request_kwargs(
     result: dict[str, Any] = {"method": method.upper(), "url": url}
 
     headers, cookies = _parse_headers_and_cookies(parsed_args)
+
+    for name, value in (
+        ("User-Agent", parsed_args.user_agent),
+        ("Referer", parsed_args.referer),
+    ):
+        if value is not None and not any(
+            header.lower() == name.lower() for header, _ in headers
+        ):
+            headers.append((name, value or None))
 
     if headers:
         result["headers"] = headers

@@ -20,6 +20,50 @@ class TestCurlToRequestKwargs:
         except TypeError as e:
             pytest.fail(f"Request kwargs are not correct {e}")
 
+    @pytest.mark.parametrize(
+        ("option", "header"),
+        [
+            ("-A", "User-Agent"),
+            ("--user-agent", "User-Agent"),
+            ("-e", "Referer"),
+            ("--referer", "Referer"),
+        ],
+    )
+    @pytest.mark.parametrize("before_url", [True, False])
+    def test_header_option(self, option: str, header: str, before_url: bool) -> None:
+        arguments = f"{option} 'value with spaces'"
+        url = "https://example.com/path"
+        command = f"curl {arguments} {url}" if before_url else f"curl {url} {arguments}"
+        request = Request.from_curl(command, ignore_unknown_options=False)
+        assert request.url == url
+        assert request.headers[header] == b"value with spaces"
+
+    @pytest.mark.parametrize(
+        ("option", "header"), [("-A", "User-Agent"), ("-e", "Referer")]
+    )
+    @pytest.mark.parametrize("before", [True, False])
+    def test_explicit_header_overrides_option(
+        self, option: str, header: str, before: bool
+    ) -> None:
+        explicit = f"-H '{header.lower()}: explicit'"
+        arguments = (
+            f"{explicit} {option} option" if before else f"{option} option {explicit}"
+        )
+        request = Request.from_curl(f"curl {arguments} https://example.com")
+        assert request.headers.getlist(header) == [b"explicit"]
+
+    @pytest.mark.parametrize(
+        ("option", "header"), [("-A", "User-Agent"), ("-e", "Referer")]
+    )
+    def test_header_option_repeated_and_empty(self, option: str, header: str) -> None:
+        request = Request.from_curl(
+            f"curl {option} first {option} last https://example.com"
+        )
+        assert request.headers[header] == b"last"
+        request = Request.from_curl(f"curl {option} '' https://example.com")
+        assert header in request.headers
+        assert request.headers.getlist(header) == []
+
     def test_get(self):
         curl_command = "curl http://example.org/"
         expected_result = {"method": "GET", "url": "http://example.org/"}
