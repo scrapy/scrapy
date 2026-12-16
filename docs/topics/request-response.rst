@@ -845,6 +845,7 @@ Those are:
 * :reqmeta:`redirect_ttl`
 * :reqmeta:`redirect_urls`
 * :reqmeta:`referrer_policy`
+* :reqmeta:`request_header_order`
 * :reqmeta:`retry_times`
 * :reqmeta:`rule`
 * :reqmeta:`skip_dupefilter_once`
@@ -1109,6 +1110,30 @@ the proxy to consume them instead of passing them on to the target server.
     :class:`~scrapy.core.downloader.handlers._httpx.HttpxDownloadHandler` and
     :class:`~scrapy.core.downloader.handlers._aiohttp.AiohttpDownloadHandler`
     support it for HTTP and HTTPS proxies.
+
+.. reqmeta:: request_header_order
+
+request_header_order
+--------------------
+
+.. versionadded:: VERSION
+
+The order in which to send the request headers, as a list of header names.
+Overrides :setting:`REQUEST_HEADER_ORDER`, see that setting for details.
+
+For example:
+
+.. code-block:: python
+
+    Request(
+        "https://example.com",
+        headers={"x-api-key": "..."},
+        meta={"request_header_order": ["Host", "x-api-key", "User-Agent"]},
+    )
+
+Set it to an empty list to send headers in the order they have in
+:attr:`Request.headers <scrapy.Request.headers>`, ignoring
+:setting:`REQUEST_HEADER_ORDER`.
 
 .. reqmeta:: skip_dupefilter_once
 
