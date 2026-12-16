@@ -20,6 +20,60 @@ class TestCurlToRequestKwargs:
         except TypeError as e:
             pytest.fail(f"Request kwargs are not correct {e}")
 
+    @pytest.mark.parametrize("option", ["-G", "--get"])
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            ("https://example.com/path", "https://example.com/path?q=a"),
+            (
+                "https://example.com/path?existing=1",
+                "https://example.com/path?existing=1&q=a",
+            ),
+            (
+                "https://example.com/path#fragment",
+                "https://example.com/path?q=a#fragment",
+            ),
+            (
+                "https://example.com/path?existing=1#fragment",
+                "https://example.com/path?existing=1&q=a#fragment",
+            ),
+        ],
+    )
+    def test_get_with_data(self, option: str, url: str, expected: str) -> None:
+        request = Request.from_curl(
+            f"curl {option} '{url}' -d q=a", ignore_unknown_options=False
+        )
+        assert request.method == "GET"
+        assert request.url == expected
+        assert request.body == b""
+
+    @pytest.mark.parametrize("method", ["POST", "HEAD"])
+    def test_get_data_with_explicit_method(self, method: str) -> None:
+        request = Request.from_curl(
+            f"curl -G -X {method} https://example.com/path -d q=a"
+        )
+        assert request.method == method
+        assert request.url == "https://example.com/path?q=a"
+        assert request.body == b""
+
+    def test_get_with_repeated_data(self) -> None:
+        request = Request.from_curl(
+            "curl -G https://example.com/path -d q=a --data-raw page=2"
+        )
+        assert request.url == "https://example.com/path?q=a&page=2"
+        assert request.body == b""
+
+    @pytest.mark.parametrize("data", ["", " -d ''"])
+    def test_get_without_data(self, data: str) -> None:
+        command = f"curl -G https://example.com/path{data}"
+        assert curl_to_request_kwargs(command)["url"] == "https://example.com/path" + (
+            "?" if data else ""
+        )
+        request = Request.from_curl(command)
+        assert request.url == "https://example.com/path"
+        assert request.method == "GET"
+        assert request.body == b""
+
     def test_get(self):
         curl_command = "curl http://example.org/"
         expected_result = {"method": "GET", "url": "http://example.org/"}

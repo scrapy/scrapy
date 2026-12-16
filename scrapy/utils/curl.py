@@ -44,6 +44,7 @@ curl_parser.add_argument("-X", "--request", dest="method")
 curl_parser.add_argument("-b", "--cookie", dest="cookies", action="append")
 curl_parser.add_argument("-d", "--data", "--data-raw", dest="data", action=DataAction)
 curl_parser.add_argument("-u", "--user", dest="auth")
+curl_parser.add_argument("-G", "--get", action="store_true")
 
 
 safe_to_ignore_arguments = [
@@ -224,6 +225,11 @@ def curl_to_request_kwargs(
     if not parsed_url.scheme:
         url = "http://" + url
 
+    if parsed_args.get and parsed_args.data is not None:
+        base, separator, fragment = url.partition("#")
+        query_separator = "&" if "?" in base else "?"
+        url = f"{base}{query_separator}{parsed_args.data}{separator}{fragment}"
+
     method = parsed_args.method or "GET"
 
     result: dict[str, Any] = {"method": method.upper(), "url": url}
@@ -234,7 +240,7 @@ def curl_to_request_kwargs(
         result["headers"] = headers
     if cookies:
         result["cookies"] = cookies
-    if parsed_args.data:
+    if parsed_args.data and not parsed_args.get:
         result["body"] = parsed_args.data
         if not parsed_args.method:
             # if the "data" is specified but the "method" is not specified,
