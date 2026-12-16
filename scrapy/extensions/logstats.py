@@ -79,16 +79,12 @@ class LogStats:
     def calculate_final_stats(
         self, spider: Spider
     ) -> tuple[None, None] | tuple[float, float]:
-        start_time = self.stats.get_value("start_time")
-        finish_time = self.stats.get_value("finish_time")
+        elapsed_time_seconds = self.stats.get_value("elapsed_time_seconds")
 
-        if not start_time or not finish_time:
+        if not elapsed_time_seconds:
             return None, None
 
-        mins_elapsed = (finish_time - start_time).total_seconds() / 60
-
-        if mins_elapsed == 0:
-            return None, None
+        mins_elapsed = elapsed_time_seconds / 60
 
         items = self.stats.get_value("item_scraped_count", 0)
         pages = self.stats.get_value("response_received_count", 0)
