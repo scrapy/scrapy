@@ -172,6 +172,20 @@ class TestJsonRequest(TestRequestBase):
             assert kwargs["ensure_ascii"] is True
             assert kwargs["allow_nan"] is True
 
+    def test_replace_overrides_dumps_kwargs(self):
+        """Test that dumps_kwargs passed to replace are used to serialize the
+        new data, instead of the dumps_kwargs of the original request."""
+        data1 = {"b": 1, "a": 2}
+        data2 = {"d": 4, "c": 3}
+        r1 = self.request_class(
+            url="http://www.example.com/",
+            data=data1,
+            dumps_kwargs={"sort_keys": True},
+        )
+        r2 = r1.replace(data=data2, dumps_kwargs={"sort_keys": False})
+        assert r2.dumps_kwargs["sort_keys"] is False
+        assert r2.body == json.dumps(data2, sort_keys=False).encode()
+
     def test_replacement_both_body_and_data_warns(self):
         """Test that we get a warning if both body and data are passed"""
         body1 = None
