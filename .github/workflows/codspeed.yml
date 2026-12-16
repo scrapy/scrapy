@@ -79,8 +79,8 @@ jobs:
                   PR_NUMBER: ${{ github.event.pull_request.number }}
                   REPO: ${{ github.repository }}
               run: |
-                  if gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename' \
-                      | grep -qxE 'scrapy/downloadermiddlewares/httpcompression\.py|scrapy/utils/_compression\.py|tests/benchmarks/(__init__|conftest|test_httpcompression)\.py|\.github/workflows/codspeed\.yml|tox\.ini'
+                  if grep -qxE 'scrapy/downloadermiddlewares/httpcompression\.py|scrapy/utils/_compression\.py|tests/benchmarks/(__init__|conftest|test_httpcompression)\.py|\.github/workflows/codspeed\.yml|tox\.ini' \
+                      < <(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
                   then
                       echo changed=true >> "$GITHUB_OUTPUT"
                   fi
