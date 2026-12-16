@@ -40,15 +40,9 @@ class Headers(dict):  # type: ignore[type-arg]
     do not add it.
     """
 
-    # Maps the lowercase form of each stored name to the stored name.
-    _lower_keys: dict[bytes, bytes]
-
-    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
-        self = super().__new__(cls, *args, **kwargs)
-        # Unpickling does not call __init__(), and it sets the items before it
-        # restores the attributes, so the index cannot be created in __init__().
-        self._lower_keys = {}
-        return self
+    # Maps the lowercase form of a stored name to the stored name, for the
+    # names that _normkey() cannot find by their lowercase or title-case form.
+    _key_index: dict[bytes, bytes] | None = None
 
     def __init__(
         self,
@@ -66,12 +60,12 @@ class Headers(dict):  # type: ignore[type-arg]
     def __setitem__(self, key: str | bytes, value: Any) -> None:
         key = self._normkey(key)
         dict.__setitem__(self, key, self._normvalue(value))
-        self._lower_keys[key.lower()] = key
+        self._index(key)
 
     def __delitem__(self, key: str | bytes) -> None:
         key = self._normkey(key)
         dict.__delitem__(self, key)
-        self._lower_keys.pop(key.lower(), None)
+        self._unindex(key)
 
     def __ior__(  # type: ignore[misc,override]
         self,
@@ -100,7 +94,7 @@ class Headers(dict):  # type: ignore[type-arg]
         """
         key = self._normkey(key)
         value = dict.setdefault(self, key, self._normvalue(def_val))
-        self._lower_keys[key.lower()] = key
+        self._index(key)
         return value
 
     @classmethod
@@ -118,17 +112,17 @@ class Headers(dict):  # type: ignore[type-arg]
     def pop(self, key: str | bytes, *args: Any) -> Any:
         key = self._normkey(key)
         value = dict.pop(self, key, *args)
-        self._lower_keys.pop(key.lower(), None)
+        self._unindex(key)
         return value
 
     def popitem(self) -> tuple[bytes, list[bytes]]:
         key, value = dict.popitem(self)
-        self._lower_keys.pop(key.lower(), None)
+        self._unindex(key)
         return key, value
 
     def clear(self) -> None:
         dict.clear(self)
-        self._lower_keys.clear()
+        self._key_index = None
 
     def update(  # type: ignore[override]
         self,
@@ -141,17 +135,43 @@ class Headers(dict):  # type: ignore[type-arg]
         # normkey() only sees keys already stored, so keys from seq that differ
         # only in case are mapped to a single spelling here.
         spellings: dict[bytes, bytes] = {}
+        # Without stored keys there is no existing key to match.
+        normkey = self._normkey if self else self._tobytes
         for k, v in items:
-            key = self._normkey(k)
+            key = normkey(k)
             key = spellings.setdefault(key.lower(), key)
             iseq.setdefault(key, []).extend(self._normvalue(v))
         dict.update(self, iseq)
-        self._lower_keys.update(spellings)
+        for key in iseq:
+            self._index(key)
 
     def _normkey(self, key: str | bytes) -> bytes:
         """Normalize key to bytes, matching the case of an existing key if any."""
         key = self._tobytes(key)
-        return self._lower_keys.get(key.lower(), key)
+        if dict.__contains__(self, key):
+            return key
+        lower_key = key.lower()
+        if dict.__contains__(self, lower_key):
+            return lower_key
+        title_key = key.title()
+        if dict.__contains__(self, title_key):
+            return title_key
+        if self._key_index is None:
+            return key
+        return self._key_index.get(lower_key, key)
+
+    def _index(self, key: bytes) -> None:
+        """Add the stored *key* to the index if _normkey() needs it there."""
+        lower_key = key.lower()
+        if key != lower_key and key != key.title():
+            if self._key_index is None:
+                self._key_index = {}
+            self._key_index[lower_key] = key
+
+    def _unindex(self, key: bytes) -> None:
+        """Remove *key*, which is no longer stored, from the index."""
+        if self._key_index is not None:
+            self._key_index.pop(key.lower(), None)
 
     def normkey(self, key: str | bytes) -> bytes:  # pragma: no cover
         warnings.warn(
