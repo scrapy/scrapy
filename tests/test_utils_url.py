@@ -37,6 +37,14 @@ def test_url_is_from_any_domain():
     assert url_is_from_any_domain(url, ["192.169.0.15:8080"])
     assert not url_is_from_any_domain(url, ["192.169.0.15"])
 
+    url = "https://user:pass@example.com/page"
+    assert url_is_from_any_domain(url, ["example.com"])
+    assert not url_is_from_any_domain(url, ["example.org"])
+
+    url = "https://user@example.com:8443/page"
+    assert url_is_from_any_domain(url, ["example.com:8443"])
+    assert not url_is_from_any_domain(url, ["example.com"])
+
     url = (
         "javascript:%20document.orderform_2581_1190810811.mode.value=%27add%27;%20"
         "javascript:%20document.orderform_2581_1190810811.submit%28%29"

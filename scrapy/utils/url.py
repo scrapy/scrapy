@@ -39,7 +39,7 @@ def url_is_from_any_domain(
     url: UrlT | Request | Response, domains: Iterable[str]
 ) -> bool:
     """Return True if the url belongs to any of the given domains"""
-    host = _parse_url(url).netloc.lower()
+    host = _parse_url(url).netloc.lower().rsplit("@", 1)[-1]
     if not host:
         return False
     return any((host == d) or (host.endswith(f".{d}")) for d in map(str.lower, domains))
