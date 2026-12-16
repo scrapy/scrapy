@@ -490,6 +490,17 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
             assert "cached" in res2.flags
 
     @coroutine_test
+    async def test_multiple_cache_control_headers(self):
+        res0 = Response(
+            self.request.url,
+            status=200,
+            headers=[("Cache-Control", "no-store"), ("Cache-Control", "max-age=3600")],
+        )
+        with self._middleware() as mw:
+            await self._process_requestresponse(mw, self.request, res0)
+            assert mw.storage.retrieve_response(mw.crawler.spider, self.request) is None
+
+    @coroutine_test
     async def test_response_cacheability(self):
         responses = [
             # 304 is not cacheable no matter what servers sends
