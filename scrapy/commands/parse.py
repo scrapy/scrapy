@@ -4,7 +4,7 @@ import functools
 import inspect
 import json
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, overload
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, overload
 
 from itemadapter import ItemAdapter
 from twisted.internet.defer import Deferred, maybeDeferred
@@ -152,7 +152,6 @@ class Command(BaseRunSpiderCommand):
     def iterate_spider_output(self, result: _T) -> Iterable[Any]: ...
 
     def iterate_spider_output(self, result: Any) -> Iterable[Any] | Deferred[Any]:
-        d: Deferred[Any]
         if inspect.isasyncgen(result):
             d = deferred_from_coro(
                 _collect_asyncgen(_aiter_errback(result, self.handle_exception))
@@ -160,8 +159,8 @@ class Command(BaseRunSpiderCommand):
             return d.addCallback(self.iterate_spider_output)
         d = deferred_from_coro(result)
         if inspect.iscoroutine(result):
-            return d.addCallback(self.iterate_spider_output)
-        return arg_to_iter(d)
+            return cast("Deferred[Any]", d.addCallback(self.iterate_spider_output))
+        return cast("Deferred[Any]", arg_to_iter(d))
 
     def add_items(self, lvl: int, new_items: list[Any]) -> None:
         old_items = self.items.get(lvl, [])

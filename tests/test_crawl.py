@@ -237,7 +237,7 @@ class TestCrawl:
 
         assert len(caplog.records) == 1
         record = caplog.records[0]
-        assert record.exc_info is not None
+        assert record.exc_info
         assert record.exc_info[0] is ZeroDivisionError
 
     @coroutine_test
@@ -250,7 +250,7 @@ class TestCrawl:
 
         assert len(caplog.records) == 1
         record = caplog.records[0]
-        assert record.exc_info is not None
+        assert record.exc_info
         assert record.exc_info[0] is ZeroDivisionError
 
     @coroutine_test

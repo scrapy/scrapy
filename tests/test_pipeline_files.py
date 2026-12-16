@@ -487,7 +487,7 @@ class TestFilesPipeline:
         assert len(records) == 1
         assert records[0].levelname == "ERROR"
         exc_info = records[0].exc_info
-        assert exc_info is not None
+        assert exc_info
         assert exc_info[0] is RuntimeError
 
     @coroutine_test
@@ -1056,7 +1056,7 @@ class TestMediaStorages:
         with pytest.warns(ScrapyDeprecationWarning, match="STORE_SCHEMES"):
 
             class DeprecatedPipeline(FilesPipeline):
-                STORE_SCHEMES = {**FilesPipeline.STORE_SCHEMES, "file": SimpleStore}  # type: ignore[dict-item]
+                STORE_SCHEMES = {**FilesPipeline.STORE_SCHEMES, "file": SimpleStore}
 
         crawler = get_crawler(None, {"FILES_STORE": str(tmp_path)})
         with pytest.warns(ScrapyDeprecationWarning, match="STORE_SCHEMES"):
