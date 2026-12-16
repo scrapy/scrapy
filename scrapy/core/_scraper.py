@@ -40,7 +40,7 @@ from scrapy.utils.misc import (
     warn_on_generator_with_return_value,
 )
 from scrapy.utils.python import _as_async_generator, global_object_name
-from scrapy.utils.spider import iterate_spider_output
+from scrapy.utils.spider import _check_callback_response, iterate_spider_output
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
@@ -339,6 +339,12 @@ class Scraper:
             assert result.request
             parent_id = result.request.id
             callback = result.request.callback or self.crawler.spider._parse
+            _check_callback_response(
+                callback
+                if result.request.callback is not None
+                else self.crawler.spider.parse,
+                result,
+            )
             warn_on_generator_with_return_value(self.crawler.spider, callback)
             output = callback(result, **result.request.cb_kwargs)
             if isinstance(output, Deferred):

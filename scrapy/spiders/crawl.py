@@ -19,7 +19,11 @@ from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import Spider
 from scrapy.utils.deprecate import method_is_overridden
 from scrapy.utils.python import global_object_name
-from scrapy.utils.spider import _await_spider_output, iterate_spider_output
+from scrapy.utils.spider import (
+    _await_spider_output,
+    _check_callback_response,
+    iterate_spider_output,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -303,6 +307,7 @@ class CrawlSpider(Spider):
     ) -> AsyncIterator[Any]:
         try:
             if callback:
+                _check_callback_response(callback, response)
                 cb_res = await _await_spider_output(
                     callback(response, **cb_kwargs) or ()
                 )

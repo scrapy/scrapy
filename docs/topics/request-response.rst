@@ -555,6 +555,13 @@ positional parameter, and any :ref:`additional callback data <callback-data>`
 as keyword parameters. Spider methods are the most common choice, but plain
 functions, lambda expressions and other callable objects work as well.
 
+If the first parameter of a callback has a type annotation that is a
+:class:`Response` subclass or a union of response types, Scrapy checks the
+response type before calling the callback. If the response does not match,
+Scrapy raises :exc:`TypeError` without calling the callback. Annotations that
+are not response types, and annotations that cannot be resolved at runtime, are
+ignored.
+
 .. note:: If you enable :ref:`job persistence <topics-jobs>` through the
     :setting:`JOBDIR` setting, callbacks must be methods of the running spider.
     Requests with any other callback cannot be serialized, so they are kept in

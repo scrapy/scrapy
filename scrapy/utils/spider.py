@@ -1,19 +1,33 @@
 from __future__ import annotations
 
+import functools
 import inspect
 import logging
 import warnings
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
+from functools import lru_cache
+from types import UnionType
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    TypeVar,
+    Union,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+    overload,
+)
 
 from scrapy.exceptions import ScrapyDeprecationWarning
+from scrapy.http import Response
 from scrapy.spiders import Spider
 from scrapy.utils.defer import _is_awaitable, deferred_from_coro
 from scrapy.utils.misc import arg_to_iter
-from scrapy.utils.python import _collect_asyncgen
+from scrapy.utils.python import _collect_asyncgen, global_object_name
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Coroutine, Iterable
+    from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable
     from types import ModuleType
 
     from twisted.internet.defer import Deferred
@@ -70,6 +84,66 @@ async def _await_spider_output(result: Any) -> Any:
     if _is_awaitable(result):
         return await result
     return result
+
+
+@lru_cache(maxsize=1024)
+def _response_types_for_callback(
+    target: Callable[..., Any], param_name: str
+) -> tuple[type[Response], ...]:
+    try:
+        hints = get_type_hints(target)
+    except (AttributeError, NameError, TypeError):
+        return ()
+    return _response_types_from_annotation(hints.get(param_name))
+
+
+def _response_types_from_annotation(annotation: Any) -> tuple[type[Response], ...]:
+    origin = get_origin(annotation)
+    if origin in (Union, UnionType):
+        response_types: list[type[Response]] = []
+        for arg in get_args(annotation):
+            response_types.extend(_response_types_from_annotation(arg))
+        return tuple(response_types)
+    if isinstance(annotation, type) and issubclass(annotation, Response):
+        return (annotation,)
+    return ()
+
+
+def _callback_annotation_target(
+    callback: Callable[..., Any],
+) -> Callable[..., Any] | None:
+    while isinstance(callback, functools.partial):
+        callback = callback.func
+    if inspect.ismethod(callback):
+        return callback.__func__
+    if inspect.isfunction(callback):
+        return callback
+    call = type(callback).__call__
+    if inspect.isfunction(call):
+        return cast("Callable[..., Any]", call)
+    return None
+
+
+def _check_callback_response(callback: Callable[..., Any], response: Response) -> None:
+    """Raise TypeError if *response* does not match the callback annotation."""
+    try:
+        parameters = inspect.signature(callback).parameters.values()
+    except (TypeError, ValueError):
+        return
+    try:
+        parameter = next(iter(parameters))
+    except StopIteration:
+        return
+    target = _callback_annotation_target(callback)
+    if target is None:
+        return
+    response_types = _response_types_for_callback(target, parameter.name)
+    if response_types and not isinstance(response, response_types):
+        expected = " or ".join(t.__name__ for t in response_types)
+        raise TypeError(
+            f"Callback {global_object_name(target)} expected a response of type"
+            f" {expected}, got {type(response).__name__}"
+        )
 
 
 def iter_spider_classes(module: ModuleType) -> Iterable[type[Spider]]:
