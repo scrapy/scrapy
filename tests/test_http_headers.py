@@ -1,4 +1,8 @@
 import copy
+import operator
+import pickle
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -89,6 +93,88 @@ def test_key_case_of_first_spelling_wins() -> None:
     assert list(h.keys()) == [b"ACCEPT"]
 
 
+SPELLINGS = ["content-md5", "Content-Md5", "Content-MD5", "CONTENT-MD5"]
+
+
+@pytest.mark.parametrize("stored", SPELLINGS)
+@pytest.mark.parametrize("lookup", SPELLINGS)
+def test_lookup_key_case(stored: str, lookup: str) -> None:
+    h = Headers({"Content-Type": "text/html", stored: "1"})
+    assert lookup in h
+    assert h[lookup] == b"1"
+    assert h.get(lookup) == b"1"
+    assert h.getlist(lookup) == [b"1"]
+
+    h[lookup] = "2"
+    assert list(h.keys()) == [b"Content-Type", stored.encode()]
+    assert h[stored] == b"2"
+
+
+@pytest.mark.parametrize(
+    "add",
+    [
+        pytest.param(lambda h, k: operator.setitem(h, k, "1"), id="setitem"),
+        pytest.param(lambda h, k: h.setdefault(k, "1"), id="setdefault"),
+        pytest.param(lambda h, k: h.appendlist(k, "1"), id="appendlist"),
+        pytest.param(lambda h, k: h.update({k: "1"}), id="update"),
+        pytest.param(lambda h, k: h.__ior__({k: "1"}), id="ior"),
+    ],
+)
+@pytest.mark.parametrize("stored", SPELLINGS)
+@pytest.mark.parametrize("lookup", SPELLINGS)
+def test_added_key_case(
+    add: Callable[[Headers, str], object], stored: str, lookup: str
+) -> None:
+    h = Headers({"Content-Type": "text/html"})
+    add(h, stored)
+    assert list(h.keys()) == [b"Content-Type", stored.encode()]
+    assert h.getlist(lookup) == [b"1"]
+
+
+@pytest.mark.parametrize(
+    "remove",
+    [
+        pytest.param(operator.delitem, id="del"),
+        pytest.param(Headers.pop, id="pop"),
+        pytest.param(lambda h, k: h.popitem(), id="popitem"),
+        pytest.param(lambda h, k: h.clear(), id="clear"),
+    ],
+)
+@pytest.mark.parametrize("stored", SPELLINGS)
+@pytest.mark.parametrize("added", SPELLINGS)
+def test_key_case_after_removal(
+    remove: Callable[[Headers, str], object], stored: str, added: str
+) -> None:
+    h = Headers({stored: "1"})
+    remove(h, added)
+    assert stored not in h
+    assert added not in h
+
+    h[added] = "2"
+    assert list(h.keys()) == [added.encode()]
+    assert h[stored] == b"2"
+
+
+@pytest.mark.parametrize(
+    "add",
+    [
+        pytest.param(lambda h: operator.setitem(h, "ETag", object()), id="setitem"),
+        pytest.param(lambda h: h.setdefault("ETag", object()), id="setdefault"),
+        pytest.param(lambda h: h.appendlist("ETag", object()), id="appendlist"),
+        pytest.param(lambda h: h.update([("ETag", "1"), ("B", object())]), id="update"),
+        pytest.param(lambda h: h.__ior__({"ETag": object()}), id="ior"),
+    ],
+)
+def test_key_case_after_invalid_value(add: Callable[[Headers], object]) -> None:
+    h = Headers()
+    with pytest.raises(TypeError, match="Unsupported value type"):
+        add(h)
+    assert "ETag" not in h
+
+    h["etag"] = "1"
+    assert list(h.keys()) == [b"etag"]
+
+
 def test_delete_and_contains() -> None:
     h = Headers()
     h["Content-Type"] = "text/html"
@@ -108,6 +194,15 @@ def test_pop() -> None:
         h.pop("X-Forwarded-For")
 
 
+def test_popitem() -> None:
+    h = Headers({"A": "1", "ETag": ["2", "3"]})
+    assert h.popitem() == (b"ETag", [b"2", b"3"])
+    assert list(h.keys()) == [b"A"]
+    assert h["a"] == b"1"
+    with pytest.raises(KeyError):
+        Headers().popitem()
+
+
 def test_setdefault() -> None:
     h = Headers()
     hlist = ["ip1", "ip2"]
@@ -119,6 +214,17 @@ def test_setdefault() -> None:
     olist = h.setdefault("X-Forwarded-For", "ip1")
     assert h.getlist("X-Forwarded-For") == [b"ip1"]
     assert h.getlist("X-Forwarded-For") is olist
+
+
+def test_setdefault_key_case() -> None:
+    h = Headers({"Accept": "a", "ETag": "b"})
+    assert h.setdefault("ACCEPT", "c") == [b"a"]
+    assert h.setdefault("etag", "c") == [b"b"]
+    assert h.setdefault("X-New", "c") == [b"c"]
+    assert list(h.keys()) == [b"Accept", b"ETag", b"X-New"]
+    assert h.getlist("accept") == [b"a"]
+    assert h.getlist("Etag") == [b"b"]
+    assert h.getlist("x-new") == [b"c"]
 
 
 def test_has_key() -> None:
@@ -157,6 +263,29 @@ def test_update() -> None:
     assert h.getlist("X-Forwarded-For") == [b"ip1", b"ip2"]
 
 
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param({"ACCEPT": "b", "etag": "c", "X-NEW": ["d", "e"]}, id="dict"),
+        pytest.param(
+            [("ACCEPT", "b"), ("etag", "c"), ("X-NEW", "d"), ("x-new", "e")],
+            id="pairs",
+        ),
+        pytest.param(
+            Headers({"ACCEPT": "b", "etag": "c", "X-NEW": ["d", "e"]}), id="headers"
+        ),
+    ],
+)
+def test_ior(other: dict[str, Any] | list[tuple[str, str]] | Headers) -> None:
+    h = original = Headers({"Accept": "a", "ETag": "a"})
+    h |= other
+    assert h is original
+    assert list(h.keys()) == [b"Accept", b"ETag", b"X-NEW"]
+    assert h.getlist("accept") == [b"b"]
+    assert h.getlist("Etag") == [b"c"]
+    assert h.getlist("x-new") == [b"d", b"e"]
+
+
 def test_copy() -> None:
     h1 = Headers({"header1": ["value1", "value2"]})
     h2 = copy.copy(h1)
@@ -164,6 +293,39 @@ def test_copy() -> None:
     assert h1.getlist("header1") == h2.getlist("header1")
     assert h1.getlist("header1") is not h2.getlist("header1")
     assert isinstance(h2, Headers)
+
+
+def test_deepcopy() -> None:
+    h1 = Headers({"Header1": ["value1", "value2"], "ETag": "1"}, encoding="latin1")
+    h2 = copy.deepcopy(h1)
+    assert h1 == h2
+    assert h2.encoding == "latin1"
+    assert h2.getlist("header1") == [b"value1", b"value2"]
+    assert h2.getlist("header1") is not h1.getlist("header1")
+    assert h2.getlist("etag") == [b"1"]
+
+
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+def test_pickle(protocol: int) -> None:
+    h1 = Headers({"Header1": ["value1", "value2"], "ETag": "1"}, encoding="latin1")
+    h2 = pickle.loads(pickle.dumps(h1, protocol=protocol))
+    assert h1 == h2
+    assert h2.encoding == "latin1"
+    assert h2.getlist("header1") == [b"value1", b"value2"]
+    assert h2.getlist("etag") == [b"1"]
+
+
+@pytest.mark.parametrize("copy_func", [copy.copy, copy.deepcopy])
+def test_copy_key_case_is_independent(
+    copy_func: Callable[[Headers], Headers],
+) -> None:
+    h1 = Headers({"ETag": "1"})
+    h2 = copy_func(h1)
+    del h2["etag"]
+    h2["etag"] = "2"
+    assert list(h1.keys()) == [b"ETag"]
+    assert h1["etag"] == b"1"
+    assert list(h2.keys()) == [b"etag"]
 
 
 def test_appendlist() -> None:
