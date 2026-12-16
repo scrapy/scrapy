@@ -115,8 +115,7 @@ class Headers(dict):  # type: ignore[type-arg]
         if dict.__contains__(self, key):
             return key
         lower_key = key.lower()
-        existing_key: bytes
-        for existing_key in dict.keys(self):
+        for existing_key in cast("Iterable[bytes]", dict.keys(self)):
             if existing_key.lower() == lower_key:
                 return existing_key
         return key
