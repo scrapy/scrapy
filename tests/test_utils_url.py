@@ -35,7 +35,18 @@ def test_url_is_from_any_domain():
 
     url = "http://192.169.0.15:8080/mypage.html"
     assert url_is_from_any_domain(url, ["192.169.0.15:8080"])
-    assert not url_is_from_any_domain(url, ["192.169.0.15"])
+    assert not url_is_from_any_domain(url, ["192.169.0.15:9090"])
+    # A domain without a port matches any port.
+    assert url_is_from_any_domain(url, ["192.169.0.15"])
+
+    # URLs with a port or userinfo match their plain domain.
+    assert url_is_from_any_domain("http://example.com:8080/", ["example.com"])
+    assert url_is_from_any_domain("http://sub.example.com:8080/", ["example.com"])
+    assert url_is_from_any_domain("http://user:pass@example.com/", ["example.com"])
+    assert not url_is_from_any_domain("http://example.com:8080/", ["example.org"])
+    assert not url_is_from_any_domain(
+        "http://example.com.evil.com:8080/", ["example.com"]
+    )
 
     url = (
         "javascript:%20document.orderform_2581_1190810811.mode.value=%27add%27;%20"

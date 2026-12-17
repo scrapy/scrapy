@@ -39,10 +39,33 @@ def url_is_from_any_domain(
     url: UrlT | Request | Response, domains: Iterable[str]
 ) -> bool:
     """Return True if the url belongs to any of the given domains"""
-    host = _parse_url(url).netloc.lower()
+    parsed = _parse_url(url)
+    # hostname is lowercased and excludes userinfo, port and IPv6 brackets,
+    # unlike netloc. A domain entry may still carry a port (e.g.
+    # "example.com:8080") to restrict the match to that port; an entry
+    # without a port matches any port.
+    host = parsed.hostname
     if not host:
         return False
-    return any((host == d) or (host.endswith(f".{d}")) for d in map(str.lower, domains))
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    for domain in domains:
+        domain = domain.lower()
+        domain_host, sep, domain_port = domain.rpartition(":")
+        if sep and domain_port.isdigit() and (":" not in domain_host or domain_host.startswith("[")):
+            # "example.com:8080" or "[::1]:8080" style entry. A bare IPv6
+            # entry such as "::1" contains further colons and is not a
+            # host:port pair.
+            if port is None or int(domain_port) != port:
+                continue
+            domain = domain_host.strip("[]")
+        elif domain.startswith("[") and domain.endswith("]"):
+            domain = domain[1:-1]
+        if host == domain or host.endswith(f".{domain}"):
+            return True
+    return False
 
 
 def _spider_domains(spider: type[Spider]) -> Iterable[str]:
