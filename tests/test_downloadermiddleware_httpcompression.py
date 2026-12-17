@@ -1,6 +1,7 @@
 import asyncio
 import zlib
 from gzip import GzipFile
+from importlib.util import find_spec
 from io import BytesIO
 from logging import WARNING
 from pathlib import Path
@@ -8,6 +9,7 @@ from threading import Thread
 from typing import Any
 
 import pytest
+from testfixtures import LogCapture
 from w3lib.encoding import resolve_encoding
 
 from scrapy.downloadermiddlewares.httpcompression import (
@@ -20,11 +22,11 @@ from scrapy.exceptions import (
     NotConfigured,
     ScrapyDeprecationWarning,
 )
-from scrapy.http import BodyFileResponse, HtmlResponse, Request, Response
-from scrapy.responsetypes import responsetypes
+from scrapy.http import BodyFileResponse, HtmlResponse, JsonResponse, Request, Response
 from scrapy.spiders import Spider
 from scrapy.utils._compression import _CHUNK_SIZE, _DecompressionMaxSizeExceeded, gunzip
 from scrapy.utils.misc import build_from_crawler
+from scrapy.utils.response import get_response_class
 from scrapy.utils.test import get_crawler
 from tests import tests_datadir
 from tests.utils.decorators import coroutine_test
@@ -39,6 +41,7 @@ FORMAT = {
     "gzip-deflate": ("html-gzip-deflate.bin", "gzip, deflate"),
     "gzip-deflate-gzip": ("html-gzip-deflate-gzip.bin", "gzip, deflate, gzip"),
     "br": ("html-br.bin", "br"),
+    "br,gzip": ("html-br-gzip.bin", "br,gzip"),
     # $ zstd raw.html --content-size -o html-zstd-static-content-size.bin
     "zstd-static-content-size": ("html-zstd-static-content-size.bin", "zstd"),
     # $ zstd raw.html --no-content-size -o html-zstd-static-no-content-size.bin
@@ -58,6 +61,20 @@ FORMAT = {
         )
     },
 }
+
+
+def _skip_if_no_br() -> None:
+    try:
+        try:
+            import brotli  # noqa: PLC0415
+
+            brotli.Decompressor.can_accept_more_data
+        except (ImportError, AttributeError):
+            import brotlicffi  # noqa: PLC0415
+
+            brotlicffi.Decompressor.can_accept_more_data
+    except (ImportError, AttributeError):
+        pytest.skip("no brotli support")
 
 
 class TestHttpCompression:
@@ -175,6 +192,28 @@ class TestHttpCompression:
         self.assertStatsEqual("httpcompression/response_bytes", 74837)
 
     @coroutine_test
+    async def test_process_response_gzip_json(self):
+        # Once the body is fully decompressed, the Content-Encoding header is
+        # left empty until after the response class is determined; that empty
+        # header must not prevent Content-Type from being taken into account.
+        buf = BytesIO()
+        with GzipFile(fileobj=buf, mode="wb") as f:
+            f.write(b'{"foo": "bar"}')
+        request = Request("http://www.example.com")
+        response = Response(
+            "http://www.example.com",
+            body=buf.getvalue(),
+            headers={
+                "Content-Type": "application/json",
+                "Content-Encoding": "gzip",
+            },
+        )
+        newresponse = await self.mw.process_response(request, response)
+        assert isinstance(newresponse, JsonResponse)
+        assert newresponse.body == b'{"foo": "bar"}'
+        assert "Content-Encoding" not in newresponse.headers
+
+    @coroutine_test
     async def test_process_response_br(self):
         response = self._getresponse("br")
         assert response.request
@@ -186,6 +225,65 @@ class TestHttpCompression:
         assert "Content-Encoding" not in newresponse.headers
         self.assertStatsEqual("httpcompression/response_count", 1)
         self.assertStatsEqual("httpcompression/response_bytes", 74837)
+
+    @coroutine_test
+    async def test_process_response_br_gzip(self):
+        _skip_if_no_br()
+        self.mw._max_encodings = 2
+        response = self._getresponse("br,gzip")
+        assert response.request
+        request = response.request
+        assert response.headers["Content-Encoding"] == b"br,gzip"
+        newresponse = await self.mw.process_response(request, response)
+        assert newresponse is not response
+        assert newresponse.body.startswith(b"<!DOCTYPE")
+        assert "Content-Encoding" not in newresponse.headers
+        self.assertStatsEqual("httpcompression/response_count", 1)
+        self.assertStatsEqual("httpcompression/response_bytes", 74837)
+
+    @coroutine_test
+    async def test_process_response_br_gzip_header_list(self):
+        _skip_if_no_br()
+        self.mw._max_encodings = 2
+        response = self._getresponse("br,gzip")
+        assert response.request
+        request = response.request
+        assert response.headers["Content-Encoding"] == b"br,gzip"
+        response.headers["Content-Encoding"] = [b"br", b"gzip"]
+        newresponse = await self.mw.process_response(request, response)
+        assert newresponse is not response
+        assert newresponse.body.startswith(b"<!DOCTYPE")
+        assert "Content-Encoding" not in newresponse.headers
+        self.assertStatsEqual("httpcompression/response_count", 1)
+        self.assertStatsEqual("httpcompression/response_bytes", 74837)
+
+    @coroutine_test
+    async def test_process_response_br_unsupported(self):
+        if find_spec("brotli") is not None or find_spec("brotlicffi") is not None:
+            pytest.skip("Requires not having brotli support")
+        response = self._getresponse("br")
+        assert response.request
+        request = response.request
+        assert response.headers["Content-Encoding"] == b"br"
+        with LogCapture(
+            "scrapy.downloadermiddlewares.httpcompression",
+            propagate=False,
+            level=WARNING,
+        ) as log:
+            newresponse = await self.mw.process_response(request, response)
+        log.check(
+            (
+                "scrapy.downloadermiddlewares.httpcompression",
+                "WARNING",
+                (
+                    "HttpCompressionMiddleware cannot decode the response for "
+                    "http://scrapytest.org/ from unsupported encoding(s) 'br'. "
+                    "You need to install brotli or brotlicffi >= 1.2.0 to decode 'br'."
+                ),
+            ),
+        )
+        assert newresponse is not response
+        assert newresponse.headers.getlist("Content-Encoding") == [b"br"]
 
     @coroutine_test
     async def test_process_response_zstd(self):
@@ -420,8 +518,10 @@ class TestHttpCompression:
             b"<html><head><title>Some page</title>"
             b'<meta http-equiv="Content-Type" content="text/html; charset=gb2312">'
         )
-        respcls = responsetypes.from_args(
-            url="http://www.example.com/index", headers=headers, body=plainbody
+        respcls = get_response_class(
+            url="http://www.example.com/index",
+            http_headers=headers,
+            body=plainbody,
         )
         response = respcls(
             "http://www.example.com/index", headers=headers, body=plainbody

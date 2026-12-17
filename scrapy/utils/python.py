@@ -172,13 +172,24 @@ _BINARYCHARS = {
 _BINARYCHARS_RE = re.compile(b"[" + re.escape(bytes(sorted(_BINARYCHARS))) + b"]")
 
 
+def _binary_is_text(data: bytes) -> bool:
+    if not isinstance(data, bytes):
+        raise TypeError(f"data must be bytes, got '{type(data).__name__}'")
+    return _BINARYCHARS_RE.search(data) is None
+
+
 def binary_is_text(data: bytes) -> bool:
     """Returns ``True`` if the given ``data`` argument (a ``bytes`` object)
     does not contain unprintable control characters.
     """
-    if not isinstance(data, bytes):
-        raise TypeError(f"data must be bytes, got '{type(data).__name__}'")
-    return _BINARYCHARS_RE.search(data) is None
+    warnings.warn(
+        "scrapy.utils.python.binary_is_text is deprecated, use "
+        "xtractmime.is_binary_data instead. Note that is_binary_data returns "
+        "the opposite value: True for binary data.",
+        ScrapyDeprecationWarning,
+        stacklevel=2,
+    )
+    return _binary_is_text(data)
 
 
 # PEP 649 (Python 3.14+) made annotation evaluation lazy, so inspect.signature()

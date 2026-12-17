@@ -32,6 +32,7 @@ dependencies = [
     "tldextract",
     'typing-extensions>=4.13.0; python_version < "3.13"',
     "w3lib>=2.6.0",
+    "xtractmime>=0.2.0",
     "zope.interface>=5.1.0",
 ]
 classifiers = [
@@ -154,6 +155,7 @@ module = [
     "aiobotocore.*",
     "bpython",
     "brotli",
+    "brotlicffi",
     "google.*",
     "ipdb",
     "psutil",
@@ -163,6 +165,9 @@ module = [
     "pytest_twisted",
     "robotexclusionrulesparser",
     "siosocks.*",
+    "testfixtures",
+    "xtractmime",
+    "xtractmime.*",
     "zope.interface.*",
 ]
 ignore_missing_imports = true
@@ -318,6 +323,9 @@ filterwarnings = [
     # Envs with pinned old dependencies opt out of this, see tox.ini.
     "error",
     "ignore::DeprecationWarning:twisted.web.static",
+    # This deprecated API is exercised by tests, but Scrapy must not use it.
+    "ignore:scrapy.utils.response.get_base_url is deprecated::tests\\..*",
+    "error:scrapy.utils.response.get_base_url is deprecated::scrapy\\..*",
     # Twisted leaves the listening socket open after a failed bind
     # (CannotListenError): https://github.com/twisted/twisted/issues/6108
     # The asyncio reactor likewise leaves client sockets and transports open on

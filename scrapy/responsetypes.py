@@ -5,16 +5,16 @@ based on different criteria.
 
 from __future__ import annotations
 
-from importlib.resources import files
-from mimetypes import MimeTypes
 from typing import TYPE_CHECKING, ClassVar
 
 from scrapy.http import Response
 from scrapy.utils.misc import load_object
-from scrapy.utils.python import binary_is_text, to_unicode
+from scrapy.utils.python import _binary_is_text, to_bytes, to_unicode
+from scrapy.utils.response import _MIME_TYPES
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from mimetypes import MimeTypes
 
 
 class ResponseTypes:
@@ -37,9 +37,7 @@ class ResponseTypes:
 
     def __init__(self) -> None:
         self.classes: dict[str, type[Response]] = {}
-        self.mimetypes: MimeTypes = MimeTypes()
-        with files("scrapy").joinpath("mime.types").open(encoding="utf8") as f:
-            self.mimetypes.readfp(f)
+        self.mimetypes: MimeTypes = _MIME_TYPES
         for mimetype, cls in self.CLASSES.items():
             self.classes[mimetype] = load_object(cls)
 
@@ -102,7 +100,8 @@ class ResponseTypes:
         it's not meant to be used except for special cases where response types
         cannot be guess using more straightforward methods."""
         chunk = body[:5000]
-        if not binary_is_text(chunk):
+        chunk = to_bytes(chunk)
+        if not _binary_is_text(chunk):
             return self.from_mimetype("application/octet-stream")
         lowercase_chunk = chunk.lower()
         if b"<html>" in lowercase_chunk:

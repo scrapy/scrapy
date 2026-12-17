@@ -13,7 +13,6 @@ from scrapy.exceptions import (
     ScrapyDeprecationWarning,
 )
 from scrapy.http import BodyFileResponse, Response, TextResponse
-from scrapy.responsetypes import responsetypes
 from scrapy.utils._compression import (
     _DECOMPRESSION_ERRORS,
     _DecompressionMaxSizeExceeded,
@@ -26,6 +25,7 @@ from scrapy.utils._download_handlers import get_warnsize
 from scrapy.utils.asyncio import run_in_thread
 from scrapy.utils.decorators import _warn_spider_arg
 from scrapy.utils.deprecate import warn_on_deprecated_spider_attribute
+from scrapy.utils.response import get_response_class
 
 if TYPE_CHECKING:
     from scrapy.crawler import Crawler
@@ -155,8 +155,8 @@ class HttpCompressionMiddleware:
                     len(decoded_body),
                 )
                 self.stats.inc_value("httpcompression/response_count")
-            respcls = responsetypes.from_args(
-                headers=response.headers, url=response.url, body=decoded_body
+            respcls = get_response_class(
+                http_headers=response.headers, url=response.url, body=decoded_body
             )
             kwargs: dict[str, Any] = {"body": decoded_body}
             if issubclass(respcls, TextResponse):
