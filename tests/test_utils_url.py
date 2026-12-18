@@ -35,7 +35,8 @@ def test_url_is_from_any_domain():
 
     url = "http://192.169.0.15:8080/mypage.html"
     assert url_is_from_any_domain(url, ["192.169.0.15:8080"])
-    assert not url_is_from_any_domain(url, ["192.169.0.15"])
+    assert url_is_from_any_domain(url, ["192.169.0.15"])
+    assert not url_is_from_any_domain(url, ["192.169.0.15:9090"])
 
     url = (
         "javascript:%20document.orderform_2581_1190810811.mode.value=%27add%27;%20"
@@ -43,6 +44,23 @@ def test_url_is_from_any_domain():
     )
     assert not url_is_from_any_domain(url, ["testdomain.com"])
     assert not url_is_from_any_domain(url + ".testdomain.com", ["testdomain.com"])
+
+
+@pytest.mark.parametrize(
+    ("url", "domains", "expected"),
+    [
+        ("http://example.com:8080/", ["example.com"], True),
+        ("http://user:pass@example.com/", ["example.com"], True),
+        ("http://sub.example.com:8080/", ["example.com"], True),
+        ("http://example.com:8080/", ["example.com:8080"], True),
+        ("http://example.com:9090/", ["example.com:8080"], False),
+        ("http://[::1]:8080/", ["::1"], True),
+        ("http://[::1]:8080/", ["[::1]:8080"], True),
+        ("http://[::1]:9090/", ["[::1]:8080"], False),
+    ],
+)
+def test_url_is_from_any_domain_port_and_userinfo(url, domains, expected):
+    assert url_is_from_any_domain(url, domains) is expected
 
 
 @pytest.mark.parametrize(

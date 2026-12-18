@@ -39,10 +39,40 @@ def url_is_from_any_domain(
     url: UrlT | Request | Response, domains: Iterable[str]
 ) -> bool:
     """Return True if the url belongs to any of the given domains"""
-    host = _parse_url(url).netloc.lower()
+    parsed = _parse_url(url)
+    host = parsed.hostname
     if not host:
         return False
-    return any((host == d) or (host.endswith(f".{d}")) for d in map(str.lower, domains))
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    for domain in map(str.lower, domains):
+        domain_host, domain_port = _split_domain_port(domain)
+        if domain_port is not None and domain_port != port:
+            continue
+        if host == domain_host or host.endswith(f".{domain_host}"):
+            return True
+    return False
+
+
+def _split_domain_port(domain: str) -> tuple[str, int | None]:
+    """Split a domain entry into host and optional port.
+
+    Entries may be plain hosts (``example.com``), host:port pairs
+    (``example.com:8080``) or bracketed IPv6 literals with an optional
+    port (``[::1]``, ``[::1]:8080``). A bare IPv6 literal (``::1``) is
+    treated as a host without a port.
+    """
+    if domain.startswith("["):
+        host, _, rest = domain[1:].partition("]")
+        if rest.startswith(":") and rest[1:].isdigit():
+            return host, int(rest[1:])
+        return host, None
+    host, sep, port = domain.rpartition(":")
+    if sep and ":" not in host and port.isdigit():
+        return host, int(port)
+    return domain, None
 
 
 def _spider_domains(spider: type[Spider]) -> Iterable[str]:
