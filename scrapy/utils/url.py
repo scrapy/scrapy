@@ -39,10 +39,34 @@ def url_is_from_any_domain(
     url: UrlT | Request | Response, domains: Iterable[str]
 ) -> bool:
     """Return True if the url belongs to any of the given domains"""
-    host = _parse_url(url).netloc.lower()
+    parsed = _parse_url(url)
+    host = parsed.hostname
     if not host:
         return False
-    return any((host == d) or (host.endswith(f".{d}")) for d in map(str.lower, domains))
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    for domain in domains:
+        domain = domain.lower()
+        # A domain may pin a port (e.g. "example.com:8080" or
+        # "[::1]:8080"); a bare domain matches any port, and userinfo
+        # in the URL never affects the match.
+        name, sep, domain_port = domain.rpartition(":")
+        if sep and domain_port.isdigit() and domain.count(":") == 1:
+            if port != int(domain_port):
+                continue
+            domain = name
+        elif domain.startswith("[") and "]:" in domain:
+            name, _, domain_port = domain[1:].partition("]:")
+            if not domain_port.isdigit() or port != int(domain_port):
+                continue
+            domain = name
+        elif domain.startswith("[") and domain.endswith("]"):
+            domain = domain[1:-1]
+        if host == domain or host.endswith(f".{domain}"):
+            return True
+    return False
 
 
 def _spider_domains(spider: type[Spider]) -> Iterable[str]:
