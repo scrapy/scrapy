@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from decimal import Decimal
 from unittest import mock
 
 import pytest
@@ -186,3 +187,27 @@ class TestJsonRequest(TestRequestBase):
 
         with pytest.warns(UserWarning, match="data will be ignored"):
             r1.replace(data=data2, body=body2)
+
+    def test_replace_override_dumps_kwargs(self):
+        """Replacement dumps_kwargs should be used when serializing new data."""
+        url = "http://www.example.com/"
+        r1 = self.request_class(
+            url=url, data={"value": 1}, dumps_kwargs={"ensure_ascii": False}
+        )
+
+        # Custom serializer passed via replacement dumps_kwargs
+        options = {"default": str}
+        r2 = r1.replace(data={"value": Decimal("1.25")}, dumps_kwargs=options)
+        assert r2.body == b'{"value": "1.25"}'
+        assert r2.dumps_kwargs == {"default": str, "sort_keys": True}
+        assert options == {"default": str}
+
+        # Overriding an option from the original request
+        r3 = r1.replace(data={"text": "café"}, dumps_kwargs={"ensure_ascii": True})
+        assert r3.body == b'{"text": "caf\\u00e9"}'
+        assert r3.dumps_kwargs == {"ensure_ascii": True, "sort_keys": True}
+
+        # Resetting dumps_kwargs to None restores defaults (sort_keys=True, ensure_ascii=True)
+        r4 = r1.replace(data={"b": 1, "a": "café"}, dumps_kwargs=None)
+        assert r4.body == b'{"a": "caf\\u00e9", "b": 1}'
+        assert r4.dumps_kwargs == {"sort_keys": True}
