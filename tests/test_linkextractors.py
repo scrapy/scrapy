@@ -349,6 +349,12 @@ class TestLxmlLinkExtractor:
             Link(url="http://example.org/photo.jpg"),
         ]
 
+        # denied extensions are case-insensitive
+        lx = LxmlLinkExtractor(deny_extensions=["HTML"])
+        assert lx.extract_links(response) == [
+            Link(url="http://example.org/photo.jpg"),
+        ]
+
     @pytest.mark.parametrize(
         ("path", "denied"),
         [
@@ -719,6 +725,12 @@ class TestLxmlLinkExtractor:
         response = HtmlResponse("http://www.example.com/index.html", body=body)
 
         lx = LxmlLinkExtractor(schemes="mailto")
+        assert lx.extract_links(response) == [
+            Link(url="mailto:someone@example.com", text="Mail"),
+        ]
+
+        # schemes are case-insensitive
+        lx = LxmlLinkExtractor(schemes="MAILTO")
         assert lx.extract_links(response) == [
             Link(url="mailto:someone@example.com", text="Mail"),
         ]

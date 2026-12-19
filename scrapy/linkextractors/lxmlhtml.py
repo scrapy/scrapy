@@ -369,9 +369,13 @@ class LxmlLinkExtractor:
         if deny_extensions is None:
             deny_extensions = IGNORED_EXTENSIONS
         self.canonicalize: bool = canonicalize
-        self.deny_extensions: set[str] = {"." + e for e in arg_to_iter(deny_extensions)}
+        self.deny_extensions: set[str] = {
+            "." + e.lower() for e in arg_to_iter(deny_extensions)
+        }
         self.schemes: set[str] | None = (
-            None if schemes is None else set(arg_to_iter(schemes))
+            None
+            if schemes is None
+            else {scheme.lower() for scheme in arg_to_iter(schemes)}
         )
         self.restrict_text: list[re.Pattern[str]] = self._compile_regexes(restrict_text)
 
