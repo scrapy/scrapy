@@ -249,7 +249,8 @@ class HttpxDownloadHandler(_Base):
     ) -> _BaseResponseArgs:
         network_stream: AsyncNetworkStream = response.extensions["network_stream"]
         server_addr = network_stream.get_extra_info("server_addr")
-        ip_address = ipaddress.ip_address(server_addr[0])
+        # The address is not available if the server has already reset the connection.
+        ip_address = ipaddress.ip_address(server_addr[0]) if server_addr else None
         ssl_object = network_stream.get_extra_info("ssl_object")
         if isinstance(ssl_object, ssl.SSLObject):
             cert = ssl_object.getpeercert(binary_form=True)

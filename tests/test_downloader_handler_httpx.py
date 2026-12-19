@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import socket
+import struct
 import sys
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -104,6 +107,32 @@ class TestHttp(HttpxDownloadHandlerMixin, TestHttpBase):
         assert response.body == b"127.0.0.2"
         assert "DOWNLOAD_BIND_ADDRESS specifies a port (12345)" in caplog.text
         assert "Ignoring the port" in caplog.text
+
+    @pytest.mark.skipif(
+        sys.platform != "linux",
+        reason="Other platforms may discard received data on a connection reset",
+    )
+    @coroutine_test
+    async def test_connection_reset_after_response(self) -> None:
+        async def respond_and_reset(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nWorks")
+            # With a linger time of 0, closing a socket resets its connection.
+            writer.get_extra_info("socket").setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+            )
+            writer.close()
+
+        server = await asyncio.start_server(respond_and_reset, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server, self.get_dh() as download_handler:
+            response = await download_handler.download_request(
+                Request(f"http://127.0.0.1:{port}/")
+            )
+        assert response.body == b"Works"
+        assert response.ip_address is None
 
 
 class TestHttps(HttpxDownloadHandlerMixin, TestHttpsBase):
