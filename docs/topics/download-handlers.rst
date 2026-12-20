@@ -75,6 +75,13 @@ for them through the :reqmeta:`download_handler` metadata key:
 a handler from :setting:`DOWNLOAD_HANDLERS` on a request whose URL uses a
 different scheme.
 
+Check how third-party handlers set :attr:`~scrapy.http.Response.status`
+before using it to monitor a website. For
+example, the `scrapy-context-dev spider
+<https://github.com/MENGUEDAVIS/scrapy-context-dev/blob/v0.2.3/examples/keyless_spider.py>`_
+sends the URL to a remote rendering service. The handler sets the status
+to 200 when rendering succeeds, even if the original HTTP status is unknown.
+
 Requests keep their :reqmeta:`download_handler` across redirects and retries,
 and :ref:`robots.txt <topics-dlmw-robots>` requests inherit it from the request
 that triggers them. To fetch ``robots.txt`` differently, use a :ref:`downloader
