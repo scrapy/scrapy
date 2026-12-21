@@ -6,7 +6,6 @@ import warnings
 from http.cookies import SimpleCookie
 from shlex import quote, split
 from typing import TYPE_CHECKING, Any, NoReturn
-from urllib.parse import urlparse
 
 from w3lib.http import basic_auth_header
 
@@ -218,10 +217,12 @@ def curl_to_request_kwargs(
 
     url = parsed_args.url
 
-    # curl automatically prepends 'http' if the scheme is missing, but Request
-    # needs the scheme to work
-    parsed_url = urlparse(url)
-    if not parsed_url.scheme:
+    # curl automatically prepends 'http' if the scheme is missing, but
+    # Request needs the scheme to work. Only "://" marks a scheme here: in
+    # a host:port URL the host is not a scheme.
+    if url.startswith("//"):
+        url = "http:" + url
+    elif "://" not in url:
         url = "http://" + url
 
     method = parsed_args.method or "GET"
