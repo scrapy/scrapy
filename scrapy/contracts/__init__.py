@@ -10,17 +10,17 @@ from types import CoroutineType
 from typing import TYPE_CHECKING, Any, ClassVar
 from unittest import TestCase, TestResult
 
+from twisted.python.failure import Failure
+
+from scrapy import signals
 from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.http import Request, Response
+from scrapy.spiders import Spider
 from scrapy.utils.misc import arg_to_iter
 from scrapy.utils.python import _collect_asyncgen, get_spec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-    from twisted.python.failure import Failure
-
-    from scrapy import Spider
 
 
 def _is_async(cb: Callable[..., Any]) -> bool:
@@ -46,19 +46,45 @@ async def _collect_async(result: Any) -> list[Any]:
     return list(arg_to_iter(result))
 
 
+def _spider_from_method(method: Callable[..., Any]) -> Spider | None:
+    # Bound instance methods carry the spider on __self__. Classmethods bind
+    # __self__ to the class, so callers that already have the spider instance
+    # must pass it in.
+    bound = getattr(method, "__self__", None)
+    return bound if isinstance(bound, Spider) else None
+
+
+def _send_contract_failed(spider: Spider | None, failure: Failure) -> None:
+    if spider is None:
+        return
+    crawler = getattr(spider, "crawler", None)
+    if crawler is None:
+        return
+    crawler.signals.send_catch_log(
+        signal=signals.contract_failed,
+        spider=spider,
+        failure=failure,
+    )
+
+
 def _run_hook(
     process: Callable[[Any], None],
     value: Any,
     testcase: TestCase,
     results: TestResult,
+    spider: Spider | None,
 ) -> None:
     try:
         results.startTest(testcase)
         process(value)
     except AssertionError:
+        failure = Failure()
         results.addFailure(testcase, sys.exc_info())
+        _send_contract_failed(spider, failure)
     except Exception:
+        failure = Failure()
         results.addError(testcase, sys.exc_info())
+        _send_contract_failed(spider, failure)
     else:
         results.addSuccess(testcase)
     finally:
@@ -92,6 +118,7 @@ class Contract:
         self.testcase_pre = _create_testcase(method, f"@{self.name} pre-hook")
         self.testcase_post = _create_testcase(method, f"@{self.name} post-hook")
         self.args: tuple[str, ...] = args
+        self._spider = _spider_from_method(method)
 
     def add_pre_hook(self, request: Request, results: TestResult) -> Request:
         if hasattr(self, "pre_process"):
@@ -100,13 +127,14 @@ class Contract:
             pre_process = self.pre_process
             testcase = self.testcase_pre
 
+            spider = self._spider
             if _is_async(cb):
 
                 @wraps(cb)
                 async def async_wrapper(
                     response: Response, **cb_kwargs: Any
                 ) -> list[Any]:
-                    _run_hook(pre_process, response, testcase, results)
+                    _run_hook(pre_process, response, testcase, results, spider)
                     return await _collect_async(cb(response, **cb_kwargs))
 
                 request.callback = async_wrapper
@@ -114,7 +142,7 @@ class Contract:
 
                 @wraps(cb)
                 def wrapper(response: Response, **cb_kwargs: Any) -> list[Any]:
-                    _run_hook(pre_process, response, testcase, results)
+                    _run_hook(pre_process, response, testcase, results, spider)
                     return _collect(cb(response, **cb_kwargs))
 
                 request.callback = wrapper
@@ -128,6 +156,7 @@ class Contract:
             post_process = self.post_process
             testcase = self.testcase_post
 
+            spider = self._spider
             if _is_async(cb):
 
                 @wraps(cb)
@@ -135,7 +164,7 @@ class Contract:
                     response: Response, **cb_kwargs: Any
                 ) -> list[Any]:
                     output = await _collect_async(cb(response, **cb_kwargs))
-                    _run_hook(post_process, output, testcase, results)
+                    _run_hook(post_process, output, testcase, results, spider)
                     return output
 
                 request.callback = async_wrapper
@@ -144,7 +173,7 @@ class Contract:
                 @wraps(cb)
                 def wrapper(response: Response, **cb_kwargs: Any) -> list[Any]:
                     output = _collect(cb(response, **cb_kwargs))
-                    _run_hook(post_process, output, testcase, results)
+                    _run_hook(post_process, output, testcase, results, spider)
                     return output
 
                 request.callback = wrapper
@@ -237,7 +266,7 @@ class ContractsManager:
         for method in self.tested_methods_from_spidercls(type(spider)):
             bound_method = getattr(spider, method)
             try:
-                requests.extend(self.from_method(bound_method, results))
+                requests.extend(self.from_method(bound_method, results, spider=spider))
             except Exception:
                 case = _create_testcase(bound_method, "contract")
                 results.addError(case, sys.exc_info())
@@ -245,10 +274,18 @@ class ContractsManager:
         return requests
 
     def from_method(
-        self, method: Callable[..., Any], results: TestResult
+        self,
+        method: Callable[..., Any],
+        results: TestResult,
+        *,
+        spider: Spider | None = None,
     ) -> list[Request]:
+        if spider is None:
+            spider = _spider_from_method(method)
         requests: list[Request] = []
         for batch in self.extract_contracts(method):
+            for contract in batch:
+                contract._spider = spider
             requests.extend(self._requests_from_batch(batch, method, results))
         return requests
 

@@ -6,6 +6,7 @@ from unittest import TestCase, TextTestResult, TextTestRunner
 import pytest
 from twisted.python import failure
 
+from scrapy import signals
 from scrapy.contracts import Contract, ContractsManager
 from scrapy.contracts.default import (
     CallbackKeywordArgumentsContract,
@@ -14,7 +15,7 @@ from scrapy.contracts.default import (
     ScrapesContract,
     UrlContract,
 )
-from scrapy.exceptions import ScrapyDeprecationWarning
+from scrapy.exceptions import ContractFail, ScrapyDeprecationWarning
 from scrapy.http import Request, Response
 from scrapy.item import Field, Item
 from scrapy.spidermiddlewares.httperror import HttpError
@@ -1022,3 +1023,149 @@ def test_hook_override_deprecation():
 def test_no_hook_override_deprecation(recwarn):
     ContractsManager([UrlContract, ReturnsContract])
     assert not [w for w in recwarn if w.category is ScrapyDeprecationWarning]
+
+
+class PreProcessContractFailContract(Contract):
+    name = "pre_contract_fail"
+
+    def pre_process(self, response):
+        raise ContractFail("pre-process contract fail")
+
+
+class SignalContractSpider(Spider):
+    name = "signal_contract"
+
+    def parse_success(self, response):
+        """
+        @url http://example.com
+        @pre_success
+        """
+
+    def parse_assertion(self, response):
+        """
+        @url http://example.com
+        @pre_assertion_fail
+        """
+
+    def parse_contract_fail(self, response):
+        """
+        @url http://example.com
+        @pre_contract_fail
+        """
+
+    def parse_error(self, response):
+        """
+        @url http://example.com
+        @pre_error
+        """
+
+    def parse_post_error(self, response):
+        """
+        @url http://example.com
+        @post_error
+        """
+        return {"ok": True}
+
+    @classmethod
+    def parse_classmethod(cls, response):
+        """
+        @url http://example.com
+        @pre_assertion_fail
+        """
+
+
+class TestContractFailedSignal:
+    contracts = [
+        UrlContract,
+        PreProcessSuccessContract,
+        PreProcessAssertionFailContract,
+        PreProcessContractFailContract,
+        PreProcessErrorContract,
+        PostProcessErrorContract,
+    ]
+
+    def setup_method(self) -> None:
+        self.conman = ContractsManager(self.contracts)
+        self.results = TextTestResult(  # type: ignore[type-var]
+            stream=None, descriptions=False, verbosity=0
+        )
+        self.crawler = get_crawler(SignalContractSpider)
+        self.spider = SignalContractSpider.from_crawler(self.crawler)
+        self.events: list[tuple[Any, Any]] = []
+        self.crawler.signals.connect(
+            self.on_contract_failed,
+            signal=signals.contract_failed,
+            weak=False,
+        )
+
+    def on_contract_failed(self, spider: Spider, failure: Any) -> None:
+        self.events.append((spider, failure))
+
+    def _run(self, method_name: str) -> None:
+        requests = self.conman.from_spider(self.spider, self.results)
+        matches = [
+            request
+            for request in requests
+            if request.callback is not None and request.callback.__name__ == method_name
+        ]
+        assert len(matches) == 1
+        _call(matches[0], Response("http://example.com"))
+
+    def test_assertion_failure_emits_signal(self) -> None:
+        self._run("parse_assertion")
+
+        assert len(self.events) == 1
+        spider, fail = self.events[0]
+        assert spider is self.spider
+        assert fail.check(AssertionError)
+        assert len(self.results.failures) == 1
+        assert not self.results.errors
+        assert self.results.testsRun == 1
+
+    def test_contract_fail_emits_signal(self) -> None:
+        self._run("parse_contract_fail")
+
+        assert len(self.events) == 1
+        spider, fail = self.events[0]
+        assert spider is self.spider
+        assert fail.check(ContractFail)
+        assert fail.check(AssertionError)
+        assert len(self.results.failures) == 1
+        assert not self.results.errors
+
+    def test_other_exception_emits_signal(self) -> None:
+        self._run("parse_error")
+
+        assert len(self.events) == 1
+        spider, fail = self.events[0]
+        assert spider is self.spider
+        assert fail.check(ValueError)
+        assert not self.results.failures
+        assert len(self.results.errors) == 1
+        assert self.results.testsRun == 1
+
+    def test_post_process_exception_emits_signal(self) -> None:
+        self._run("parse_post_error")
+
+        assert len(self.events) == 1
+        spider, fail = self.events[0]
+        assert spider is self.spider
+        assert fail.check(ValueError)
+        assert len(self.results.errors) == 1
+
+    def test_success_does_not_emit_signal(self) -> None:
+        self._run("parse_success")
+
+        assert self.events == []
+        assert not self.results.failures
+        assert not self.results.errors
+        assert self.results.testsRun == 1
+
+    def test_classmethod_callback_uses_spider_instance(self) -> None:
+        self._run("parse_classmethod")
+
+        assert len(self.events) == 1
+        spider, fail = self.events[0]
+        assert spider is self.spider
+        assert fail.check(AssertionError)
+        assert len(self.results.failures) == 1

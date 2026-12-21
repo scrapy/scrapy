@@ -379,6 +379,27 @@ spider_error
     :param spider: the spider which raised the exception
     :type spider: :class:`~scrapy.Spider` object
 
+contract_failed
+~~~~~~~~~~~~~~~
+
+.. signal:: contract_failed
+.. function:: contract_failed(spider, failure)
+
+    Sent when a :ref:`spider contract <topics-contracts>` hook fails or
+    raises an error. Scrapy sends this signal from ``pre_process`` and
+    ``post_process`` during contract execution, which
+    :command:`check` runs.
+
+    .. versionadded:: VERSION
+
+    This signal does not support :ref:`asynchronous handlers <signal-deferred>`.
+
+    :param spider: the spider whose contract failed
+    :type spider: :class:`~scrapy.Spider` object
+
+    :param failure: the exception raised by the contract hook
+    :type failure: twisted.python.failure.Failure
+
 spider_state_loaded
 ~~~~~~~~~~~~~~~~~~~
 

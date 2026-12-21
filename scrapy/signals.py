@@ -12,6 +12,7 @@ spider_opened = object()
 spider_idle = object()
 spider_closed = object()
 spider_error = object()
+contract_failed = object()
 memusage_warning_reached = object()
 request_scheduled = object()
 request_dropped = object()
@@ -39,6 +40,7 @@ _signal_args: dict[object, frozenset[str]] = {
     spider_idle: frozenset({"spider"}),
     spider_closed: frozenset({"spider", "reason", "error"}),
     spider_error: frozenset({"failure", "response", "spider"}),
+    contract_failed: frozenset({"spider", "failure"}),
     memusage_warning_reached: frozenset(),
     request_scheduled: frozenset({"request", "spider"}),
     request_dropped: frozenset({"request", "spider"}),
