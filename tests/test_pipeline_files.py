@@ -1415,6 +1415,38 @@ class TestS3FilesStore:
         assert urlparse(store.s3_client.meta.endpoint_url).scheme == expected
 
 
+class _MockAioClientContext:
+    def __init__(
+        self,
+        client: Any,
+        *,
+        enter_started: asyncio.Event | None = None,
+        enter_release: asyncio.Event | None = None,
+        exit_started: asyncio.Event | None = None,
+        exit_release: asyncio.Event | None = None,
+    ) -> None:
+        self.client = client
+        self._enter_started = enter_started
+        self._enter_release = enter_release
+        self._exit_started = exit_started
+        self._exit_release = exit_release
+        self.exited = False
+
+    async def __aenter__(self) -> Any:
+        if self._enter_started is not None:
+            self._enter_started.set()
+        if self._enter_release is not None:
+            await self._enter_release.wait()
+        return self.client
+
+    async def __aexit__(self, *_args: object) -> None:
+        if self._exit_started is not None:
+            self._exit_started.set()
+        if self._exit_release is not None:
+            await self._exit_release.wait()
+        self.exited = True
+
+
 @pytest.mark.requires_aiobotocore
 @pytest.mark.only_asyncio
 class TestS3FilesStoreAsync:
@@ -1532,6 +1564,83 @@ class TestS3FilesStoreAsync:
         assert store._aio_client is None
         # close() is a no-op if there is no open client.
         await store.close()
+
+    @staticmethod
+    def _mock_aio_session(
+        monkeypatch: pytest.MonkeyPatch, *contexts: _MockAioClientContext
+    ) -> None:
+        from aiobotocore import session as aiobotocore_session  # noqa: PLC0415
+
+        contexts_iter = iter(contexts)
+
+        def create_client(*_args: Any, **_kwargs: Any) -> _MockAioClientContext:
+            return next(contexts_iter)
+
+        session = mock.MagicMock()
+        session.create_client.side_effect = create_client
+        monkeypatch.setattr(aiobotocore_session, "get_session", lambda: session)
+
+    @coroutine_test
+    async def test_close_waits_for_in_flight_client_creation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = object()
+        enter_started = asyncio.Event()
+        enter_release = asyncio.Event()
+        exit_started = asyncio.Event()
+        context = _MockAioClientContext(
+            client,
+            enter_started=enter_started,
+            enter_release=enter_release,
+            exit_started=exit_started,
+        )
+        self._mock_aio_session(monkeypatch, context)
+        store = S3FilesStore("s3://mybucket/export.csv")
+
+        getter = asyncio.create_task(store._get_aio_client())
+        await enter_started.wait()
+        closer = asyncio.create_task(store.close())
+        await asyncio.sleep(0)
+        assert not closer.done()
+
+        enter_release.set()
+        assert await getter is client
+        await closer
+        assert exit_started.is_set()
+        assert context.exited
+        assert store._aio_client is None
+
+    @coroutine_test
+    async def test_close_blocks_get_client_until_closed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        old_client = object()
+        new_client = object()
+        exit_started = asyncio.Event()
+        exit_release = asyncio.Event()
+        old_context = _MockAioClientContext(
+            old_client,
+            exit_started=exit_started,
+            exit_release=exit_release,
+        )
+        new_context = _MockAioClientContext(new_client)
+        self._mock_aio_session(monkeypatch, old_context, new_context)
+        store = S3FilesStore("s3://mybucket/export.csv")
+
+        assert await store._get_aio_client() is old_client
+        closer = asyncio.create_task(store.close())
+        await exit_started.wait()
+        getter = asyncio.create_task(store._get_aio_client())
+        await asyncio.sleep(0)
+        assert not getter.done()
+
+        exit_release.set()
+        await closer
+        assert old_context.exited
+        assert await getter is new_client
+        assert store._aio_client is new_client
+        await store.close()
+        assert new_context.exited
 
 
 class TestGCSFilesStore:
