@@ -38,6 +38,17 @@ class TestCurlToRequestKwargs:
         expected_result = {"method": "GET", "url": "http://www.example.org"}
         self._test_command(curl_command, expected_result)
 
+    @pytest.mark.parametrize(
+        ("curl_command", "expected_url"),
+        [
+            ("curl example.org:8080/path", "http://example.org:8080/path"),
+            ("curl www.example.org:8443/", "http://www.example.org:8443/"),
+            ("curl //example.org/path", "http://example.org/path"),
+        ],
+    )
+    def test_get_without_scheme_with_port(self, curl_command, expected_url):
+        self._test_command(curl_command, {"method": "GET", "url": expected_url})
+
     def test_get_basic_auth(self):
         curl_command = 'curl "https://api.test.com/" -u "some_username:some_password"'
         expected_result = {
