@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -65,16 +64,15 @@ async def test_stats_calculations(crawler: Crawler, stats: StatsCollector) -> No
     assert logstats.itemsprev == 3492
 
     # Simulate when spider closes after running for 30 mins
-    stats.set_value("start_time", datetime.fromtimestamp(1655100172).astimezone(UTC))
-    stats.set_value("finish_time", datetime.fromtimestamp(1655101972).astimezone(UTC))
+    stats.set_value("elapsed_time_seconds", 1800.0)
     logstats.spider_closed(crawler.spider, "test reason")
     assert stats.get_value("responses_per_minute") == 172.9
     assert stats.get_value("items_per_minute") == 116.4
 
 
 def test_stats_calculations_no_time(crawler: Crawler, stats: StatsCollector) -> None:
-    """The stat values should be None since the start and finish time are
-    not available.
+    """The stat values should be None since the elapsed time is not
+    available.
     """
     logstats = build_from_crawler(LogStats, crawler)
     assert crawler.spider
@@ -88,9 +86,36 @@ def test_stats_calculation_no_elapsed_time(
 ) -> None:
     """The stat values should be None since the elapsed time is 0."""
     logstats = build_from_crawler(LogStats, crawler)
-    stats.set_value("start_time", datetime.fromtimestamp(1655100172).astimezone(UTC))
-    stats.set_value("finish_time", datetime.fromtimestamp(1655100172).astimezone(UTC))
+    stats.set_value("elapsed_time_seconds", 0.0)
     assert crawler.spider
     logstats.spider_closed(crawler.spider, "test reason")
     assert stats.get_value("responses_per_minute") is None
     assert stats.get_value("items_per_minute") is None
+
+
+@pytest.mark.parametrize(
+    ("elapsed_time_seconds", "responses_per_minute", "items_per_minute"),
+    [
+        pytest.param(90000.0, 2.4, 1.2, id="25 hours"),
+        pytest.param(86400.0, 2.5, 1.25, id="1 day"),
+        pytest.param(0.5, 432000.0, 216000.0, id="half a second"),
+    ],
+)
+def test_stats_calculations_elapsed_time(
+    crawler: Crawler,
+    stats: StatsCollector,
+    elapsed_time_seconds: float,
+    responses_per_minute: float,
+    items_per_minute: float,
+) -> None:
+    """The stat values should be based on the whole elapsed time, including
+    days and fractions of a second.
+    """
+    logstats = build_from_crawler(LogStats, crawler)
+    stats.set_value("response_received_count", 3600)
+    stats.set_value("item_scraped_count", 1800)
+    stats.set_value("elapsed_time_seconds", elapsed_time_seconds)
+    assert crawler.spider
+    logstats.spider_closed(crawler.spider, "test reason")
+    assert stats.get_value("responses_per_minute") == responses_per_minute
+    assert stats.get_value("items_per_minute") == items_per_minute
