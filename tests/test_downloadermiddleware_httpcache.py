@@ -1057,18 +1057,40 @@ class TestConcurrentDownloads(TestBase):
         await self._wait_until(lambda: stats.get_value("httpcache/wait"))
         return request, first, second
 
+    @pytest.mark.parametrize("corrupt", [False, True], ids=["missing", "corrupt"])
     @coroutine_test
-    async def test_cached(self):
+    async def test_cached(self, corrupt: bool) -> None:
         with self._manager() as (manager, crawler):
+            if corrupt:
+                storage = self._middleware_of(manager, HttpCacheMiddleware).storage
+                storage.store_response(crawler.spider, Request(self.url), self.response)
+                (body_path,) = Path(self.tmpdir).rglob("response_body")
+                body_path.unlink()
+
             download = _Downloads()
             _request, first, second = await self._start(manager, download, crawler)
             download.release()
+            await self._wait_until(lambda: first.called and second.called)
 
-            assert isinstance(await maybe_deferred_to_future(first), Response)
+            original = await maybe_deferred_to_future(first)
+            assert isinstance(original, Response)
+            assert original.body == b"body"
             response = await maybe_deferred_to_future(second)
             assert isinstance(response, Response)
             assert "cached" in response.flags
-            assert response.body == b"body"
+            assert response.body == original.body
+
+            if corrupt:
+                assert crawler.stats
+                assert crawler.stats.get_value("httpcache/retrieve_error")
+                third = deferred_from_coro(
+                    manager.download_async(download, Request(self.url))
+                )
+                await self._wait_until(lambda: third.called)
+                recovered = await maybe_deferred_to_future(third)
+                assert isinstance(recovered, Response)
+                assert "cached" in recovered.flags
+                assert recovered.body == original.body
             assert download.urls == [self.url]
 
     @coroutine_test
