@@ -454,6 +454,17 @@ class TestCsvItemExporter(TestBaseItemExporter):
         assert out.getvalue() == header + b"A,1\r\n" + expected_row
 
     @pytest.mark.parametrize("include_headers_line", [True, False])
+    def test_empty_first_item(self, include_headers_line: bool) -> None:
+        out = BytesIO()
+        exporter = CsvItemExporter(out, include_headers_line=include_headers_line)
+        exporter.start_exporting()
+        exporter.export_item({})
+        exporter.export_item({"name": "A", "age": 1})
+        exporter.finish_exporting()
+        header = b"name,age\r\n" if include_headers_line else b""
+        assert out.getvalue() == header + b"A,1\r\n"
+
+    @pytest.mark.parametrize("include_headers_line", [True, False])
     def test_csv_dropped_fields_warning(self, caplog, include_headers_line):
         out = BytesIO()
         exporter = CsvItemExporter(out, include_headers_line=include_headers_line)

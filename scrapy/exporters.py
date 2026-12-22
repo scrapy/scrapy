@@ -349,6 +349,9 @@ class CsvItemExporter(BaseItemExporter):
 
     def export_item(self, item: Any) -> None:
         if self._headers_not_written:
+            if not self.fields_to_export and not ItemAdapter(item).field_names():
+                # The columns come from the first item that has any field.
+                return
             self._headers_not_written = False
             self._write_headers_and_set_fields_to_export(item)
 
