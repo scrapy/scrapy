@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from decimal import Decimal
 from unittest import mock
 
 import pytest
@@ -171,6 +172,35 @@ class TestJsonRequest(TestRequestBase):
             kwargs = mock_dumps.call_args[1]
             assert kwargs["ensure_ascii"] is True
             assert kwargs["allow_nan"] is True
+
+    def test_replace_overrides_dumps_kwargs(self):
+        r1 = self.request_class(url="https://example.com/", data={"value": 1})
+        options = {"default": str}
+        r2 = r1.replace(data={"value": Decimal("1.25")}, dumps_kwargs=options)
+        assert r2.body == b'{"value": "1.25"}'
+        assert r2.dumps_kwargs == {"default": str, "sort_keys": True}
+        assert r1.body == b'{"value": 1}'
+        assert r1.dumps_kwargs == {"sort_keys": True}
+        assert "sort_keys" not in options
+
+    def test_replace_dumps_kwargs_sort_keys_false(self):
+        r1 = self.request_class(url="https://example.com/", data={"a": 1})
+        r2 = r1.replace(data={"b": 1, "a": 2}, dumps_kwargs={"sort_keys": False})
+        assert r2.body == b'{"b": 1, "a": 2}'
+        assert r2.dumps_kwargs == {"sort_keys": False}
+
+    def test_replace_dumps_kwargs_none_resets_options(self):
+        r1 = self.request_class(
+            url="https://example.com/",
+            data={"value": Decimal("1.25")},
+            dumps_kwargs={"default": str},
+        )
+        with pytest.raises(TypeError, match="Decimal"):
+            r1.replace(data={"value": Decimal("2.50")}, dumps_kwargs=None)
+        r2 = r1.replace(data={"value": 2}, dumps_kwargs=None)
+        assert r2.body == b'{"value": 2}'
+        assert r2.dumps_kwargs == {"sort_keys": True}
+        assert r1.dumps_kwargs == {"default": str, "sort_keys": True}
 
     def test_replacement_both_body_and_data_warns(self):
         """Test that we get a warning if both body and data are passed"""
