@@ -20,8 +20,8 @@ from scrapy.exceptions import (
     ScrapyDeprecationWarning,
 )
 from scrapy.http import Request, Response
-from scrapy.http.request import _active_crawler_scope
 from scrapy.pipelines import ItemPipelineManager
+from scrapy.utils._crawler_context import _active_crawler_scope
 from scrapy.utils.asyncio import _parallel_asyncio, is_asyncio_available
 from scrapy.utils.defer import (
     _aiter_errback,
