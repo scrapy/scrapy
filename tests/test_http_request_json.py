@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import warnings
+from decimal import Decimal
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -185,4 +187,132 @@ class TestJsonRequest(TestRequestBase):
         r1 = self.request_class(url="http://www.example.com/", data=data1, body=body1)
 
         with pytest.warns(UserWarning, match="data will be ignored"):
-            r1.replace(data=data2, body=body2)
+            r2 = r1.replace(data=data2, body=body2)
+        assert r2.body == body2
+
+    def test_replace_replacement_dumps_kwargs(self):
+        data = {"value": Decimal("1.25")}
+        dumps_kwargs = {"default": str}
+        original = self.request_class(url="http://www.example.com/", data={"value": 1})
+        replaced = original.replace(data=data, dumps_kwargs=dumps_kwargs)
+        expected = self.request_class(
+            url="http://www.example.com/", data=data, dumps_kwargs=dumps_kwargs
+        )
+        assert replaced.body == expected.body
+        assert replaced.dumps_kwargs == expected.dumps_kwargs
+        assert dumps_kwargs == {"default": str}
+        assert replaced.dumps_kwargs is not dumps_kwargs
+
+    def test_replace_data_keeps_original_dumps_kwargs(self):
+        data = {"value": Decimal("1.25")}
+        original = self.request_class(
+            url="http://www.example.com/",
+            data={"value": 1},
+            dumps_kwargs={"default": str, "ensure_ascii": False},
+        )
+        original_kwargs = dict(original.dumps_kwargs)
+        replaced = original.replace(data=data)
+        assert (
+            replaced.body
+            == json.dumps(
+                data, default=str, ensure_ascii=False, sort_keys=True
+            ).encode()
+        )
+        assert replaced.dumps_kwargs == original_kwargs
+        assert original.dumps_kwargs == original_kwargs
+        assert (
+            original.body
+            == json.dumps(
+                {"value": 1}, default=str, ensure_ascii=False, sort_keys=True
+            ).encode()
+        )
+
+    def test_replace_dumps_kwargs_without_data(self):
+        original = self.request_class(
+            url="http://www.example.com/",
+            data={"name": "value"},
+            dumps_kwargs={"ensure_ascii": True},
+        )
+        original_body = original.body
+        original_kwargs = dict(original.dumps_kwargs)
+        new_kwargs = {"ensure_ascii": False, "allow_nan": False}
+        replaced = original.replace(dumps_kwargs=new_kwargs)
+        assert replaced.body == original_body
+        assert replaced.dumps_kwargs["ensure_ascii"] is False
+        assert replaced.dumps_kwargs["allow_nan"] is False
+        assert replaced.dumps_kwargs["sort_keys"] is True
+        assert original.body == original_body
+        assert original.dumps_kwargs == original_kwargs
+        assert new_kwargs == {"ensure_ascii": False, "allow_nan": False}
+
+    def test_replace_body_and_data_with_dumps_kwargs(self):
+        original = self.request_class(
+            url="http://www.example.com/", data={"name": "value"}
+        )
+        with pytest.warns(UserWarning, match="data will be ignored"):
+            replaced = original.replace(
+                body=b'{"kept": true}',
+                data={"value": Decimal("1.25")},
+                dumps_kwargs={"default": str},
+            )
+        assert replaced.body == b'{"kept": true}'
+        assert replaced.dumps_kwargs["default"] is str
+
+    @pytest.mark.parametrize("dumps_kwargs", [None, {}])
+    def test_replace_empty_dumps_kwargs(self, dumps_kwargs: dict[str, Any] | None):
+        data = {"b": 1, "a": 1}
+        original = self.request_class(
+            url="http://www.example.com/",
+            data={"value": 1},
+            dumps_kwargs={"ensure_ascii": False, "default": str},
+        )
+        original_kwargs = dict(original.dumps_kwargs)
+        replaced = original.replace(data=data, dumps_kwargs=dumps_kwargs)
+        expected = self.request_class(
+            url="http://www.example.com/", data=data, dumps_kwargs=dumps_kwargs
+        )
+        assert replaced.body == expected.body
+        assert replaced.dumps_kwargs == expected.dumps_kwargs
+        assert original.dumps_kwargs == original_kwargs
+
+    def test_replace_does_not_mutate_original_dumps_kwargs(self):
+        dumps_kwargs = {"default": str, "ensure_ascii": False}
+        original = self.request_class(
+            url="http://www.example.com/",
+            data={"value": Decimal("1.25")},
+            dumps_kwargs=dumps_kwargs,
+        )
+        original_kwargs = original.dumps_kwargs
+        snapshot = dict(original_kwargs)
+        replacement_kwargs = {"indent": 2}
+        replaced = original.replace(
+            data={"b": 2, "a": 1},
+            dumps_kwargs=replacement_kwargs,
+        )
+        assert original.dumps_kwargs is original_kwargs
+        assert original.dumps_kwargs == snapshot
+        assert dumps_kwargs == {"default": str, "ensure_ascii": False}
+        assert replacement_kwargs == {"indent": 2}
+        assert replaced.dumps_kwargs is not original.dumps_kwargs
+        assert replaced.dumps_kwargs is not replacement_kwargs
+
+    def test_replace_cls_uses_subclass_dumps(self):
+        class CustomJsonRequest(JsonRequest):
+            def _dumps(self, data: Any) -> str:
+                return super()._dumps({"payload": data})
+
+        original = self.request_class(url="http://www.example.com/", data={"value": 1})
+        data = {"value": Decimal("1.25")}
+        dumps_kwargs = {"default": str}
+        replaced = original.replace(
+            cls=CustomJsonRequest, data=data, dumps_kwargs=dumps_kwargs
+        )
+        expected = CustomJsonRequest(
+            url="http://www.example.com/",
+            data=data,
+            dumps_kwargs=dumps_kwargs,
+            method=original.method,
+        )
+        assert isinstance(replaced, CustomJsonRequest)
+        assert replaced.body == expected.body
+        assert replaced.dumps_kwargs == expected.dumps_kwargs
