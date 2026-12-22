@@ -42,7 +42,6 @@ from twisted.internet.protocol import ClientCreator, Protocol
 from scrapy.core.downloader.handlers.base import BaseDownloadHandler
 from scrapy.exceptions import DownloadCancelledError, DownloadFailedError, NotConfigured
 from scrapy.http import BodyFileResponse, Response
-from scrapy.responsetypes import responsetypes
 from scrapy.utils._download_handlers import (
     get_maxsize_msg,
     get_warnsize,
@@ -50,6 +49,7 @@ from scrapy.utils._download_handlers import (
 )
 from scrapy.utils.defer import maybe_deferred_to_future
 from scrapy.utils.httpobj import urlparse_cached
+from scrapy.utils.response import get_response_class
 
 if TYPE_CHECKING:
     import os
@@ -203,5 +203,5 @@ class FTPDownloadHandler(BaseDownloadHandler):
                 url=request.url, status=200, headers=headers, body_file=body_file
             )
         body = protocol.filename or protocol.body.read()
-        respcls = responsetypes.from_args(url=request.url, body=body)
+        respcls = get_response_class(url=request.url, body=body)
         return respcls(url=request.url, status=200, body=body, headers=headers)
