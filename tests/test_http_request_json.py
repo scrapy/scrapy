@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from decimal import Decimal
 from unittest import mock
 
 import pytest
@@ -171,6 +172,74 @@ class TestJsonRequest(TestRequestBase):
             kwargs = mock_dumps.call_args[1]
             assert kwargs["ensure_ascii"] is True
             assert kwargs["allow_nan"] is True
+
+    def test_replace_replacement_dumps_kwargs(self):
+        """Test that replacement dumps_kwargs are used to serialize replacement data (#8493)"""
+        data1 = {
+            "name1": "value1",
+        }
+        data2 = {
+            "name2": Decimal("1.25"),
+        }
+        r1 = self.request_class(url="http://www.example.com/", data=data1)
+        with mock.patch("json.dumps", return_value=b"") as mock_dumps:
+            r1.replace(data=data2, dumps_kwargs={"default": str})
+            kwargs = mock_dumps.call_args[1]
+            assert kwargs["default"] is str
+            assert kwargs["sort_keys"] is True
+
+    def test_replace_replacement_dumps_kwargs_body(self):
+        """Test that the replacement body is serialized with the replacement dumps_kwargs"""
+        data1 = {
+            "name1": "value1",
+        }
+        data2 = {
+            "name2": Decimal("1.25"),
+        }
+        r1 = self.request_class(url="http://www.example.com/", data=data1)
+        r2 = r1.replace(data=data2, dumps_kwargs={"default": str})
+        assert r2.body == json.dumps(data2, default=str, sort_keys=True).encode()
+
+    def test_replace_sort_keys_default_consistency(self):
+        """Test that replace() applies the same sort_keys default as __init__"""
+        data = {
+            "b": 1,
+            "a": 1,
+        }
+        r1 = self.request_class(url="http://www.example.com/")
+        r2 = r1.replace(data=data, dumps_kwargs={"default": str})
+        assert r2.body == b'{"a": 1, "b": 1}'
+        assert r2.dumps_kwargs == {"default": str, "sort_keys": True}
+        r3 = self.request_class(
+            url="http://www.example.com/", data=data, dumps_kwargs={"default": str}
+        )
+        assert r3.body == r2.body
+        assert r3.dumps_kwargs == r2.dumps_kwargs
+
+    def test_replace_sort_keys_false_respected(self):
+        """Test that an explicit sort_keys=False is not overridden by replace()"""
+        data = {
+            "b": 1,
+            "a": 1,
+        }
+        r1 = self.request_class(url="http://www.example.com/")
+        r2 = r1.replace(data=data, dumps_kwargs={"sort_keys": False})
+        assert r2.body == b'{"b": 1, "a": 1}'
+        assert r2.dumps_kwargs == {"sort_keys": False}
+
+    def test_replace_data_original_dumps_kwargs(self):
+        """Test that replace() without replacement dumps_kwargs still serializes with the original options (#8493)"""
+        data1 = {
+            "name": Decimal("1.25"),
+        }
+        data2 = {
+            "name2": Decimal("1.25"),
+        }
+        r1 = self.request_class(
+            url="http://www.example.com/", data=data1, dumps_kwargs={"default": str}
+        )
+        r2 = r1.replace(data=data2)
+        assert r2.body == json.dumps(data2, default=str, sort_keys=True).encode()
 
     def test_replacement_both_body_and_data_warns(self):
         """Test that we get a warning if both body and data are passed"""
