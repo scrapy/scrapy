@@ -491,7 +491,7 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
 
     @coroutine_test
     async def test_response_cacheability(self):
-        responses = [
+        responses: list[tuple[bool, int, dict[str, Any]]] = [
             # 304 is not cacheable no matter what servers sends
             (False, 304, {}),
             (False, 304, {"Last-Modified": self.yesterday}),
