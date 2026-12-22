@@ -35,14 +35,23 @@ def _parse_url(url: UrlT | Request | Response) -> ParseResult:
     return urlparse_cached(url)
 
 
+def _normalize_domain(domain: str) -> str:
+    domain = domain.lower().rsplit("@", 1)[-1]
+    match = re.match(r"^(?P<name>.*?)(?P<port>:\d+)?$", domain)
+    assert match is not None
+    return match["name"].removesuffix(".") + (match["port"] or "")
+
+
 def url_is_from_any_domain(
     url: UrlT | Request | Response, domains: Iterable[str]
 ) -> bool:
     """Return True if the url belongs to any of the given domains"""
-    host = _parse_url(url).netloc.lower()
+    host = _normalize_domain(_parse_url(url).netloc)
     if not host:
         return False
-    return any((host == d) or (host.endswith(f".{d}")) for d in map(str.lower, domains))
+    return any(
+        (host == d) or (host.endswith(f".{d}")) for d in map(_normalize_domain, domains)
+    )
 
 
 def _spider_domains(spider: type[Spider]) -> Iterable[str]:

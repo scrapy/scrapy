@@ -37,6 +37,20 @@ def test_url_is_from_any_domain():
     assert url_is_from_any_domain(url, ["192.169.0.15:8080"])
     assert not url_is_from_any_domain(url, ["192.169.0.15"])
 
+    # Userinfo is not part of the host, and a trailing dot still
+    # names the same host.
+    assert url_is_from_any_domain("http://user:pass@example.com/", ["example.com"])
+    assert url_is_from_any_domain("http://user@sub.example.com/", ["example.com"])
+    assert not url_is_from_any_domain(
+        "http://example.com@evil.example/", ["example.com"]
+    )
+    assert url_is_from_any_domain("http://example.com./", ["example.com"])
+    assert url_is_from_any_domain("http://sub.example.com./", ["example.com"])
+    assert url_is_from_any_domain("http://example.com/", ["example.com."])
+    assert url_is_from_any_domain(
+        "http://user@example.com.:8080/", ["example.com:8080"]
+    )
+
     url = (
         "javascript:%20document.orderform_2581_1190810811.mode.value=%27add%27;%20"
         "javascript:%20document.orderform_2581_1190810811.submit%28%29"
