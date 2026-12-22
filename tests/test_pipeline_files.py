@@ -1533,6 +1533,98 @@ class TestS3FilesStoreAsync:
         # close() is a no-op if there is no open client.
         await store.close()
 
+    @coroutine_test
+    async def test_close_waits_for_in_flight_client_creation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = object()
+        enter_started = asyncio.Event()
+        allow_enter = asyncio.Event()
+        exit_calls = 0
+
+        class _ClientCM:
+            async def __aenter__(self) -> Any:
+                enter_started.set()
+                await allow_enter.wait()
+                return client
+
+            async def __aexit__(self, *_args: object) -> None:
+                nonlocal exit_calls
+                exit_calls += 1
+
+        session = mock.MagicMock()
+        session.create_client.return_value = _ClientCM()
+        monkeypatch.setattr("aiobotocore.session.get_session", lambda: session)
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        getter = asyncio.create_task(store._get_aio_client())
+        await enter_started.wait()
+
+        closer = asyncio.create_task(store.close())
+        done, _pending = await asyncio.wait({closer}, timeout=0.05)
+        assert closer not in done
+        allow_enter.set()
+
+        assert await getter is client
+        await closer
+        assert exit_calls == 1
+        assert store._aio_client is None
+        assert store._aio_client_cm is None
+
+    @coroutine_test
+    async def test_get_client_waits_for_in_flight_close(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first_client = object()
+        second_client = object()
+        exit_started = asyncio.Event()
+        allow_exit = asyncio.Event()
+        clients = iter((first_client, second_client))
+
+        class _ClientCM:
+            def __init__(self, client: Any) -> None:
+                self.client = client
+                self.exited = False
+
+            async def __aenter__(self) -> Any:
+                return self.client
+
+            async def __aexit__(self, *_args: object) -> None:
+                if self.client is first_client:
+                    exit_started.set()
+                    await allow_exit.wait()
+                self.exited = True
+
+        created: list[_ClientCM] = []
+
+        def create_client(*_args: Any, **_kwargs: Any) -> _ClientCM:
+            cm = _ClientCM(next(clients))
+            created.append(cm)
+            return cm
+
+        session = mock.MagicMock()
+        session.create_client.side_effect = create_client
+        monkeypatch.setattr("aiobotocore.session.get_session", lambda: session)
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        assert await store._get_aio_client() is first_client
+
+        closer = asyncio.create_task(store.close())
+        await exit_started.wait()
+
+        getter = asyncio.create_task(store._get_aio_client())
+        done, _pending = await asyncio.wait({getter}, timeout=0.05)
+        assert getter not in done
+
+        allow_exit.set()
+        await closer
+        assert created[0].exited
+        assert await getter is second_client
+        assert store._aio_client is second_client
+        await store.close()
+        assert created[1].exited
+        assert store._aio_client is None
+
 
 class TestGCSFilesStore:
     @staticmethod
