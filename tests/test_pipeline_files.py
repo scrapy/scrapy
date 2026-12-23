@@ -1533,6 +1533,118 @@ class TestS3FilesStoreAsync:
         # close() is a no-op if there is no open client.
         await store.close()
 
+    @coroutine_test
+    async def test_close_waits_for_inflight_client_creation(self, monkeypatch):
+        enter_started = asyncio.Event()
+        allow_enter = asyncio.Event()
+        fake_client = object()
+        exited = False
+
+        class FakeClientCM:
+            async def __aenter__(self):
+                enter_started.set()
+                await allow_enter.wait()
+                return fake_client
+
+            async def __aexit__(self, exc_type, exc, tb):
+                nonlocal exited
+                exited = True
+
+        fake_session = mock.MagicMock()
+        fake_session.create_client.return_value = FakeClientCM()
+        monkeypatch.setattr("aiobotocore.session.get_session", lambda: fake_session)
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        get_task = asyncio.create_task(store._get_aio_client())
+        await enter_started.wait()
+
+        close_task = asyncio.create_task(store.close())
+        await asyncio.sleep(0)
+        assert not close_task.done()
+
+        allow_enter.set()
+        client = await get_task
+        await close_task
+
+        assert client is fake_client
+        assert exited
+        assert store._aio_client is None
+        assert store._aio_client_cm is None
+
+    @coroutine_test
+    async def test_get_aio_client_waits_for_inflight_close(self, monkeypatch):
+        exit_started = asyncio.Event()
+        allow_exit = asyncio.Event()
+        clients = [object(), object()]
+        exited = [False, False]
+        call_index = 0
+
+        class FakeClientCM:
+            def __init__(self, idx: int) -> None:
+                self.idx = idx
+
+            async def __aenter__(self):
+                return clients[self.idx]
+
+            async def __aexit__(self, exc_type, exc, tb):
+                if self.idx == 0:
+                    exit_started.set()
+                    await allow_exit.wait()
+                exited[self.idx] = True
+
+        def create_client(*args, **kwargs):
+            nonlocal call_index
+            cm = FakeClientCM(call_index)
+            call_index += 1
+            return cm
+
+        fake_session = mock.MagicMock()
+        fake_session.create_client.side_effect = create_client
+        monkeypatch.setattr("aiobotocore.session.get_session", lambda: fake_session)
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        client1 = await store._get_aio_client()
+        assert client1 is clients[0]
+
+        close_task = asyncio.create_task(store.close())
+        await exit_started.wait()
+
+        get_task = asyncio.create_task(store._get_aio_client())
+        await asyncio.sleep(0)
+        assert not get_task.done()
+
+        allow_exit.set()
+        await close_task
+        client2 = await get_task
+
+        assert exited[0]
+        assert client2 is clients[1]
+        assert store._aio_client is client2
+        await store.close()
+        assert exited[1]
+
+    @coroutine_test
+    async def test_close_clears_client_on_aexit_error(self, monkeypatch):
+        class FailingExitCM:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                raise RuntimeError("exit failed")
+
+        fake_session = mock.MagicMock()
+        fake_session.create_client.return_value = FailingExitCM()
+        monkeypatch.setattr("aiobotocore.session.get_session", lambda: fake_session)
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        await store._get_aio_client()
+
+        with pytest.raises(RuntimeError, match="exit failed"):
+            await store.close()
+
+        assert store._aio_client is None
+        assert store._aio_client_cm is None
+
 
 class TestGCSFilesStore:
     @staticmethod
