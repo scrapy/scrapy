@@ -888,6 +888,20 @@ async def test_slot_concurrency() -> None:
     assert crawler.stats.get_value("response_received_count") == 10
 
 
+@coroutine_test
+async def test_slot_concurrency_zero_is_unlimited() -> None:
+    crawler = get_crawler(
+        ManyRequestsSpider,
+        {
+            "CONCURRENT_REQUESTS_PER_DOMAIN": 0,
+            "DOWNLOAD_HANDLERS": {"https": ConcurrencyRecordingHandler},
+        },
+    )
+    await crawler.crawl_async()
+    assert crawler.stats.get_value("test/max_in_progress") == 10
+    assert crawler.stats.get_value("response_received_count") == 10
+
+
 def test_deprecated_tls_module_names() -> None:
     with pytest.warns(
         ScrapyDeprecationWarning,
