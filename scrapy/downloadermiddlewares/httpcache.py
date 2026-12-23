@@ -200,7 +200,7 @@ class HttpCacheMiddleware:
             response.headers["Date"] = formatdate(usegmt=True)
 
         # Do not validate first-hand responses
-        cachedresponse: Response | None = request.meta.pop("cached_response", None)
+        cachedresponse = self._pop_cached_response(request)
         if cachedresponse is None:
             self.stats.inc_value("httpcache/firsthand")
             self._cache_response(response, request)
@@ -223,13 +223,31 @@ class HttpCacheMiddleware:
         self, request: Request, exception: Exception, spider: Spider | None = None
     ) -> Request | Response | None:
         self._downloaded(request)
-        cachedresponse: Response | None = request.meta.pop("cached_response", None)
+        cachedresponse = self._pop_cached_response(request)
         if cachedresponse is not None and isinstance(
             exception, self.DOWNLOAD_EXCEPTIONS
         ):
             self.stats.inc_value("httpcache/errorrecovery")
             return cachedresponse
         return None
+
+    @staticmethod
+    def _pop_cached_response(request: Request) -> Response | None:
+        """Return the cached response that *request* revalidates, if any.
+
+        The conditional headers built from it are removed from *request*, as
+        redirect requests copy headers and the validators only apply to the
+        original URL.
+        """
+        cachedresponse: Response | None = request.meta.pop("cached_response", None)
+        if cachedresponse is not None:
+            for validator, header in (
+                (b"Last-Modified", b"If-Modified-Since"),
+                (b"ETag", b"If-None-Match"),
+            ):
+                if validator in cachedresponse.headers:
+                    request.headers.pop(header, None)
+        return cachedresponse
 
     def _freshen_cached_response(
         self, cachedresponse: Response, response: Response

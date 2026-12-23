@@ -18,6 +18,7 @@ from twisted.internet.defer import Deferred
 from scrapy import signals
 from scrapy.core.downloader._middleware import DownloaderMiddlewareManager
 from scrapy.downloadermiddlewares.httpcache import HttpCacheMiddleware
+from scrapy.downloadermiddlewares.redirect import RedirectMiddleware
 from scrapy.exceptions import IgnoreRequest
 from scrapy.extensions.httpcache import DummyPolicy, rfc1123_to_epoch
 from scrapy.http import BodyFileResponse, HtmlResponse, Request, Response
@@ -712,6 +713,44 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
                     assert "cached" not in res5.flags
                 else:
                     assert "cached" in res5.flags
+
+    @pytest.mark.parametrize(
+        ("cached_status", "status"),
+        [
+            # The cached page has moved.
+            (200, 302),
+            # The cached redirect is still valid.
+            (301, 304),
+        ],
+    )
+    @coroutine_test
+    async def test_redirect_without_validators(self, cached_status, status):
+        """Validators of a cached response are not sent to a redirect target."""
+        headers = {
+            "Cache-Control": "max-age=0",
+            "ETag": "foo",
+            "Last-Modified": self.yesterday,
+            "Location": "/new",
+        }
+        with self._middleware() as mw:
+            request = Request("http://example.com/old")
+            cached = Response(request.url, status=cached_status, headers=headers)
+            await self._process_requestresponse(mw, request, cached)
+
+            assert await mw.process_request(request) is None
+            assert request.headers["If-None-Match"] == b"foo"
+            assert "If-Modified-Since" in request.headers
+            response = Response(
+                request.url, status=status, headers={"Location": "/new"}
+            )
+            response = mw.process_response(request, response)
+
+            redirect_mw = build_from_crawler(RedirectMiddleware, mw.crawler)
+            redirect = redirect_mw.process_response(request, response)
+            assert isinstance(redirect, Request)
+            assert redirect.url == "http://example.com/new"
+            assert "If-None-Match" not in redirect.headers
+            assert "If-Modified-Since" not in redirect.headers
 
     @coroutine_test
     async def test_middleware_ignore_schemes(self):
