@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import numbers
 import os
 import sys
@@ -13,6 +14,8 @@ from scrapy.exceptions import ScrapyDeprecationWarning, UsageError
 from scrapy.settings import BaseSettings
 from scrapy.utils.deprecate import update_classpath
 from scrapy.utils.python import without_none_values
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping
@@ -107,6 +110,9 @@ def init_env(project: str = "default", set_syspath: bool = True) -> None:
 def get_config(use_closest: bool = True) -> ConfigParser:
     """Get Scrapy config file as a ConfigParser"""
     sources = get_sources(use_closest)
+    for source in sources:
+        if source and Path(source).exists():
+            logger.debug("Reading Scrapy configuration from %s", source)
     cfg = ConfigParser()
     cfg.read(sources)
     return cfg

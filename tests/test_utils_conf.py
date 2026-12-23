@@ -13,6 +13,7 @@ from scrapy.utils.conf import (
     closest_scrapy_cfg,
     feed_complete_default_values_from_settings,
     feed_process_params_from_cli,
+    get_config,
     get_sources,
 )
 
@@ -267,3 +268,21 @@ def test_missing_jobdir(tmp_path: Path) -> None:
     jobdir = tmp_path / "missing" / "jobdir"
     assert _job_dir(Settings({"JOBDIR": str(jobdir)})) == str(jobdir)
     assert jobdir.is_dir()
+
+
+def test_get_config_logs_config_path(tmp_path, monkeypatch, caplog):
+    import logging
+
+    config_path = tmp_path / "scrapy.cfg"
+    config_path.write_text("[settings]\ndefault = demo.settings\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    caplog.set_level(logging.DEBUG, logger="scrapy.utils.conf")
+
+    cfg = get_config(use_closest=True)
+
+    assert cfg.get("settings", "default") == "demo.settings"
+    assert any(
+        "Reading Scrapy configuration from" in record.message
+        and str(config_path) in record.message
+        for record in caplog.records
+    )
