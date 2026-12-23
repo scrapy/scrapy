@@ -256,18 +256,20 @@ class S3FilesStore:
             if self._aio_client is None:
                 from aiobotocore.session import get_session  # noqa: PLC0415
 
-                self._aio_client_cm = get_session().create_client(
-                    "s3", **self._client_kwargs
-                )
+                cm = get_session().create_client("s3", **self._client_kwargs)
                 # pylint: disable-next=unnecessary-dunder-call
-                self._aio_client = await self._aio_client_cm.__aenter__()
-        return self._aio_client
+                client = await cm.__aenter__()
+                self._aio_client_cm = cm
+                self._aio_client = client
+            return self._aio_client
 
     async def close(self) -> None:
         """Close the underlying aiobotocore client, if one was created."""
-        if self._aio_client is not None:
-            await self._aio_client_cm.__aexit__(None, None, None)
-            self._aio_client = self._aio_client_cm = None
+        async with self._aio_client_lock:
+            if self._aio_client is not None:
+                cm = self._aio_client_cm
+                self._aio_client = self._aio_client_cm = None
+                await cm.__aexit__(None, None, None)
 
     def _onsuccess(self, boto_key: dict[str, Any]) -> StatInfo:
         last_modified = boto_key["LastModified"]
