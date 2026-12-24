@@ -306,15 +306,9 @@ and a crawl that spans multiple domains can leak them to unintended hosts:
   intended domain rather than ``None`` so that credentials are not sent to
   every domain you crawl.
 
-* Headers set through :setting:`DEFAULT_REQUEST_HEADERS` are sent with
-  every request, regardless of the target host. Do not put credentials or
-  other sensitive headers there, as they will be sent to every host you
-  crawl. :class:`scrapy.downloadermiddlewares.redirect.RedirectMiddleware`
-  removes the ``Authorization`` header on cross-host redirects, but
-  :setting:`DEFAULT_REQUEST_HEADERS` is applied again to the redirected
-  request. Scope credentials to their intended host instead, for example by
-  setting them per request or by using :setting:`HTTPAUTH_DOMAIN` for HTTP
-  authentication.
+* Headers in :setting:`DEFAULT_REQUEST_HEADERS` are sent to every host you
+  crawl, including redirect targets. Set credentials per request instead, or
+  use :setting:`HTTPAUTH_DOMAIN` for HTTP authentication.
 
 * The ``Referer`` header may disclose the URLs you crawl to other sites. The
   default :setting:`REFERRER_POLICY` already avoids sending the referrer from
