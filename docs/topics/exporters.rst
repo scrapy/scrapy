@@ -48,10 +48,10 @@ the value of one of their fields:
     class PerYearXmlExportPipeline:
         """Distribute items across multiple XML files according to their 'year' field"""
 
-        def open_spider(self, spider):
+        def open_spider(self):
             self.year_to_exporter = {}
 
-        def close_spider(self, spider):
+        def close_spider(self):
             for exporter, xml_file in self.year_to_exporter.values():
                 exporter.finish_exporting()
                 xml_file.close()

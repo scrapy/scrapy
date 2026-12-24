@@ -90,7 +90,7 @@ responses in a :ref:`downloader middleware <topics-downloader-middleware>`:
 
 
     class LimitedParsingMiddleware:
-        def process_response(self, request, response, spider):
+        def process_response(self, request, response):
             if isinstance(response, HtmlResponse):
                 return response.replace(cls=LimitedHtmlResponse)
             return response

@@ -58,13 +58,13 @@ must happen in a given order, run both from a single handler, in that order.
 Asynchronous signal handlers
 ============================
 
-Some signals support returning :class:`~twisted.internet.defer.Deferred`
-or :term:`awaitable objects <awaitable>` from their handlers, allowing
-you to run asynchronous code that does not block Scrapy. If a signal
-handler returns one of these objects, Scrapy waits for that asynchronous
-operation to finish.
+Some signals support returning :term:`awaitable objects <awaitable>` from their
+handlers, allowing you to run asynchronous code that does not block Scrapy. If
+a signal handler returns one of these objects, Scrapy waits for that
+asynchronous operation to finish.
 
-Let's take an example using :ref:`coroutines <topics-coroutines>`:
+Let's take an example, defining the handler as a :ref:`coroutine function
+<topics-coroutines>`:
 
 .. skip: next
 .. code-block:: python
@@ -97,7 +97,7 @@ Let's take an example using :ref:`coroutines <topics-coroutines>`:
                 }
 
 See the :ref:`topics-signals-ref` below to know which signals support
-:class:`~twisted.internet.defer.Deferred` and :term:`awaitable objects <awaitable>`.
+asynchronous handlers.
 
 .. _topics-signals-ref:
 
