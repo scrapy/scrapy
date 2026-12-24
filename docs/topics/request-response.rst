@@ -1527,7 +1527,7 @@ TextResponse objects
 
 
            class BodyEncodingMiddleware:
-               def process_response(self, request, response, spider):
+               def process_response(self, request, response):
                    if not isinstance(response, TextResponse):
                        return response
                    if read_bom(response.body)[0]:
