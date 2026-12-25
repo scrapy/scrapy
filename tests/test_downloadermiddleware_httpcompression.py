@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import zlib
 from gzip import GzipFile
 from io import BytesIO
@@ -435,6 +436,22 @@ class TestHttpCompression:
         assert newresponse.encoding == resolve_encoding("gb2312")
         self.assertStatsEqual("httpcompression/response_count", 1)
         self.assertStatsEqual("httpcompression/response_bytes", len(plainbody))
+
+    @pytest.mark.parametrize("encoding", [b"gzip, identity", b"gzip,"])
+    @coroutine_test
+    async def test_process_response_no_op_encoding(self, encoding):
+        body = b"<html></html>"
+        response = Response(
+            "http://www.example.com/",
+            headers={"Content-Type": "text/html", "Content-Encoding": encoding},
+            body=gzip.compress(body),
+        )
+        request = Request("http://www.example.com/")
+
+        newresponse = await self.mw.process_response(request, response)
+        assert isinstance(newresponse, HtmlResponse)
+        assert newresponse.body == body
+        assert "Content-Encoding" not in newresponse.headers
 
     @coroutine_test
     async def test_process_response_gzipped_contenttype(self):
