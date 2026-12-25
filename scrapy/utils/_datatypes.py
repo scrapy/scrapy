@@ -4,6 +4,7 @@ import collections
 import contextlib
 import weakref
 from collections import OrderedDict
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 if TYPE_CHECKING:
@@ -45,6 +46,25 @@ class CaseInsensitiveDict(collections.UserDict[str | bytes, Any]):
     def __contains__(self, key: str | bytes) -> bool:  # type: ignore[override]
         normalized_key = self._normkey(key)
         return normalized_key.lower() in self._keys
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        if len(self) != len(other):
+            return False
+        # Keys are looked up case-insensitively, so equality must not depend
+        # on the spelling that happened to be stored first.
+        if not all(isinstance(key, (str, bytes)) for key in other):
+            return False
+        other_items = {
+            self._normkey(key).lower(): value for key, value in other.items()
+        }
+        if len(other_items) != len(other):
+            return False
+        return all(
+            key.lower() in other_items and other_items[key.lower()] == value
+            for key, value in self.data.items()
+        )
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__}: {super().__repr__()}>"
