@@ -199,7 +199,7 @@ class RFC2616Policy:
     def _get_max_age(self, cc: dict[bytes, bytes | None]) -> int | None:
         try:
             return max(0, int(cc[b"max-age"]))  # type: ignore[arg-type]
-        except (KeyError, ValueError):
+        except (KeyError, TypeError, ValueError):
             return None
 
     def _compute_freshness_lifetime(

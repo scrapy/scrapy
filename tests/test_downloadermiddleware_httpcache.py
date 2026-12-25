@@ -747,6 +747,28 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
             req3 = req0.replace(headers={"Cache-Control": "max-stale=soon"})
             assert await mw.process_request(req3) is None
 
+    @pytest.mark.parametrize("max_age", ["max-age", "max-age=", "max-age=soon"])
+    @coroutine_test
+    async def test_invalid_max_age(self, max_age):
+        # An invalid max-age is ignored, both in responses and in requests.
+        with self._middleware() as mw:
+            req0 = Request("http://example.com/stale")
+            res0 = Response(
+                req0.url, headers={"Cache-Control": max_age, "Expires": self.yesterday}
+            )
+            await self._process_requestresponse(mw, req0, res0)
+            assert await mw.process_request(req0) is None
+
+            req1 = Request("http://example.com/fresh")
+            res1 = Response(
+                req1.url, headers={"Cache-Control": max_age, "Expires": self.tomorrow}
+            )
+            await self._process_requestresponse(mw, req1, res1)
+            req2 = req1.replace(headers={"Cache-Control": max_age})
+            res2 = await mw.process_request(req2)
+            assert isinstance(res2, Response)
+            assert "cached" in res2.flags
+
     @coroutine_test
     async def test_freshen_response_on_revalidation(self):
         # A response successfully revalidated (304) must have its Date
