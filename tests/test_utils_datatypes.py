@@ -135,6 +135,16 @@ class TestCaseInsensitiveDict:
         d["a"] = 1
         assert "A" in d
 
+    def test_equality_is_case_insensitive(self):
+        d = self.dict_class({"Content-Type": "text/html", "X-Count": 1})
+        assert d == self.dict_class({"content-type": "text/html", "x-count": 1})
+        assert d == {"CONTENT-TYPE": "text/html", "X-COUNT": 1}
+        assert d != {"content-type": "text/plain", "x-count": 1}
+        assert d != {"content-type": "text/html"}
+        assert d != {"content-type": "text/html", "x-count": 1, "extra": 2}
+        assert d != "not a mapping"
+        assert d != {1: "text/html", "x-count": 1}
+
     def test_pop(self):
         d = self.dict_class()
         d["a"] = 1
