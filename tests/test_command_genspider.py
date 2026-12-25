@@ -174,6 +174,17 @@ class TestGenspiderCommand(TestProjectBase):
             file_contents_after = file_path.read_text(encoding="utf-8")
             assert file_contents_after == file_contents_before
 
+    def test_existing_sanitized_module_file_is_not_overwritten(
+        self, proj_path: Path
+    ) -> None:
+        file_path = proj_path / self.project_name / "spiders" / "my_spider.py"
+        file_path.write_text("SENTINEL = 1\n", encoding="utf-8")
+
+        _, out, _ = proc("genspider", "my-spider", "example.com", cwd=proj_path)
+
+        assert f"{file_path.resolve()} already exists" in out
+        assert file_path.read_text(encoding="utf-8") == "SENTINEL = 1\n"
+
     @pytest.mark.parametrize(
         ("url", "domain"),
         [
@@ -290,3 +301,22 @@ class TestGenspiderStandaloneCommand:
             assert modify_time_after == modify_time_before
             file_contents_after = file_path.read_text(encoding="utf-8")
             assert file_contents_after == file_contents_before
+
+    @pytest.mark.parametrize(
+        ("name", "module"),
+        [
+            ("my-spider", "my_spider"),
+            ("my.spider", "my_spider"),
+            ("123spider", "a123spider"),
+        ],
+    )
+    def test_existing_sanitized_module_file_is_not_overwritten(
+        self, name: str, module: str, tmp_path: Path
+    ) -> None:
+        file_path = tmp_path / f"{module}.py"
+        file_path.write_text("SENTINEL = 1\n", encoding="utf-8")
+
+        _, out, _ = proc("genspider", name, "example.com", cwd=tmp_path)
+
+        assert f"{file_path.resolve()} already exists" in out
+        assert file_path.read_text(encoding="utf-8") == "SENTINEL = 1\n"

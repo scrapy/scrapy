@@ -117,7 +117,7 @@ class Command(ScrapyCommand):
             print("Cannot create a spider with the same name as your project")
             return
 
-        if not opts.force and self._spider_exists(name):
+        if not opts.force and self._spider_exists(name, module):
             return
 
         template_file = self._find_template(opts.template)
@@ -200,11 +200,11 @@ class Command(ScrapyCommand):
             "\n".join(f"  {name}" for name in self._template_names()),
         )
 
-    def _spider_exists(self, name: str) -> bool:
+    def _spider_exists(self, name: str, module: str) -> bool:
         assert self.settings is not None
         if not self.settings.get("NEWSPIDER_MODULE"):
             # if run as a standalone command and file with same filename already exists
-            path = Path(name + ".py")
+            path = Path(module + ".py")
             if path.exists():
                 print(f"{path.resolve()} already exists")
                 return True
@@ -227,7 +227,7 @@ class Command(ScrapyCommand):
         spiders_module = import_module(self.settings["NEWSPIDER_MODULE"])
         spiders_dir = Path(cast("str", spiders_module.__file__)).parent
         spiders_dir_abs = spiders_dir.resolve()
-        path = spiders_dir_abs / (name + ".py")
+        path = spiders_dir_abs / (module + ".py")
         if path.exists():
             print(f"{path} already exists")
             return True
