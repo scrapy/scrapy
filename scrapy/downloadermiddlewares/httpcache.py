@@ -100,6 +100,11 @@ class HttpCacheMiddleware:
             self._mark_downloading(request)
             return None  # first time request
 
+        validators = {
+            name: request.headers.getlist(name)
+            for name in (b"If-Modified-Since", b"If-None-Match")
+        }
+
         # Return cached response only if not expired
         cachedresponse.flags.append("cached")
         if self.policy.is_cached_response_fresh(cachedresponse, request):
@@ -109,6 +114,7 @@ class HttpCacheMiddleware:
         # Keep a reference to cached response to avoid a second cache lookup on
         # process_response hook
         request.meta["cached_response"] = cachedresponse
+        request.meta["_httpcache_validators"] = validators
         self._mark_downloading(request)
 
         return None
@@ -174,6 +180,20 @@ class HttpCacheMiddleware:
         if fingerprint is not None:
             self._wake(fingerprint)
 
+    def _restore_validators(self, request: Request) -> None:
+        """Undo the changes of the policy to the validators of *request*.
+
+        They describe the cached response, so they must not reach requests built
+        from *request*, e.g. a redirect to a different URL, where they can cause
+        a 304 response with no cached response to use instead.
+        """
+        validators = request.meta.pop("_httpcache_validators", {})
+        for name, values in validators.items():
+            if values:
+                request.headers[name] = values
+            else:
+                request.headers.pop(name, None)
+
     @_warn_spider_arg
     def process_response(
         self, request: Request, response: Response, spider: Spider | None = None
@@ -183,6 +203,7 @@ class HttpCacheMiddleware:
         try:
             return self._process_response(request, response)
         finally:
+            self._restore_validators(request)
             self._downloaded(request)
 
     def _process_response(self, request: Request, response: Response) -> Response:
@@ -222,6 +243,7 @@ class HttpCacheMiddleware:
     def process_exception(
         self, request: Request, exception: Exception, spider: Spider | None = None
     ) -> Request | Response | None:
+        self._restore_validators(request)
         self._downloaded(request)
         cachedresponse: Response | None = request.meta.pop("cached_response", None)
         if cachedresponse is not None and isinstance(

@@ -18,6 +18,7 @@ from twisted.internet.defer import Deferred
 from scrapy import signals
 from scrapy.core.downloader._middleware import DownloaderMiddlewareManager
 from scrapy.downloadermiddlewares.httpcache import HttpCacheMiddleware
+from scrapy.downloadermiddlewares.redirect import RedirectMiddleware
 from scrapy.exceptions import IgnoreRequest
 from scrapy.extensions.httpcache import DummyPolicy, rfc1123_to_epoch
 from scrapy.http import BodyFileResponse, HtmlResponse, Request, Response
@@ -776,6 +777,52 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
             assert isinstance(res2, Response)
             assert "cached" in res2.flags
             assert res2.headers["Date"] == self.today.encode()
+
+    @pytest.mark.parametrize(
+        "validators",
+        [
+            {},
+            {"If-None-Match": '"custom"'},
+            {"If-Modified-Since": "Mon, 01 Jan 2024 00:00:00 GMT"},
+        ],
+    )
+    @coroutine_test
+    async def test_validators_not_sent_on_redirect(self, validators):
+        headers = {
+            "Expires": self.yesterday,
+            "ETag": '"cached"',
+            "Last-Modified": self.yesterday,
+        }
+        with self._middleware() as mw:
+            redirect_mw = build_from_crawler(RedirectMiddleware, mw.crawler)
+            req0 = Request("http://example.com/old", headers=validators)
+            res0 = Response(req0.url, headers=headers)
+            await self._process_requestresponse(mw, req0, res0)
+
+            assert await mw.process_request(req0) is None
+            assert req0.headers["If-None-Match"] == b'"cached"'
+            assert req0.headers["If-Modified-Since"] == self.yesterday.encode()
+
+            res1 = Response(req0.url, status=301, headers={"Location": "/new"})
+            res2 = mw.process_response(req0, res1)
+            assert res2 is res1
+            req1 = redirect_mw.process_response(req0, res2)
+            assert isinstance(req1, Request)
+            assert req1.url == "http://example.com/new"
+            assert req1.headers == Request(req1.url, headers=validators).headers
+
+    @coroutine_test
+    async def test_validators_not_kept_on_exception(self):
+        headers = {"Expires": self.yesterday, "ETag": '"cached"'}
+        with self._middleware() as mw:
+            req0 = Request("http://example.com")
+            res0 = Response(req0.url, headers=headers)
+            await self._process_requestresponse(mw, req0, res0)
+
+            assert await mw.process_request(req0) is None
+            assert "If-None-Match" in req0.headers
+            assert mw.process_exception(req0, ValueError("foo")) is None
+            assert "If-None-Match" not in req0.headers
 
     @coroutine_test
     async def test_response_dated_in_the_future(self):
