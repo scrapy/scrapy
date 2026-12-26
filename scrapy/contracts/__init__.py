@@ -163,9 +163,8 @@ class Contract:
 
 
 class ContractsManager:
-    contracts: ClassVar[dict[str, type[Contract]]] = {}
-
     def __init__(self, contracts: Iterable[type[Contract]]):
+        self.contracts: dict[str, type[Contract]] = {}
         for contract in contracts:
             if (
                 contract.add_pre_hook is not Contract.add_pre_hook

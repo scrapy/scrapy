@@ -1022,3 +1022,15 @@ def test_hook_override_deprecation():
 def test_no_hook_override_deprecation(recwarn):
     ContractsManager([UrlContract, ReturnsContract])
     assert not [w for w in recwarn if w.category is ScrapyDeprecationWarning]
+
+
+def test_contracts_manager_instances_do_not_share_contracts():
+    conman_full = ContractsManager([UrlContract, ReturnsContract])
+    conman_url_only = ContractsManager([UrlContract])
+
+    assert set(conman_full.contracts) == {"url", "returns"}
+    assert set(conman_url_only.contracts) == {"url"}
+
+    spider = DemoSpider()
+    (contracts,) = conman_url_only.extract_contracts(spider.returns_request)
+    assert [type(c) for c in contracts] == [UrlContract]
