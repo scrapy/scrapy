@@ -38,10 +38,13 @@ def extract_domain(url: str) -> str:
 
 def verify_url_scheme(url: str) -> str:
     """Check url for scheme and insert https if none found."""
-    parsed = urlparse(url)
-    if parsed.scheme == "" and parsed.netloc == "":
-        parsed = urlparse("//" + url)._replace(scheme="https")
-    return parsed.geturl()
+    if "://" not in url:
+        if url.startswith("//"):
+            return "https:" + url
+        # A bare host:port is parsed as scheme:path, so normalize it the same
+        # way as a bare domain before adding https.
+        return urlparse("//" + url)._replace(scheme="https").geturl()
+    return urlparse(url).geturl()
 
 
 class Command(ScrapyCommand):
