@@ -98,6 +98,7 @@ _OTHER_DOMAIN = "example.com"
 class _Limitation(NamedTuple):
     reason: str
     dropped: bool
+    host_only: bool = False
 
 
 _SUBDOMAIN_LEAK = _Limitation(
@@ -109,9 +110,11 @@ _EMPTY_DOMAIN_DROPPED = _Limitation(
     " limited to the host of the request",
     dropped=True,
 )
-_DOTLESS_DOMAIN_DROPPED = _Limitation(
-    "Cookies with a Domain attribute without dots are dropped",
-    dropped=True,
+_DOTLESS_DOMAIN_HOST_ONLY = _Limitation(
+    "Cookies with a Domain attribute without dots are not sent to subdomains"
+    " of the host",
+    dropped=False,
+    host_only=True,
 )
 
 _KNOWN_LIMITATIONS: dict[tuple[str, str], _Limitation] = {
@@ -127,8 +130,8 @@ _KNOWN_LIMITATIONS: dict[tuple[str, str], _Limitation] = {
     ("public", "dot"): _EMPTY_DOMAIN_DROPPED,
     ("dotless", "empty"): _EMPTY_DOMAIN_DROPPED,
     ("dotless", "dot"): _EMPTY_DOMAIN_DROPPED,
-    ("dotless", "self"): _DOTLESS_DOMAIN_DROPPED,
-    ("dotless", "dot-self"): _DOTLESS_DOMAIN_DROPPED,
+    ("dotless", "self"): _DOTLESS_DOMAIN_HOST_ONLY,
+    ("dotless", "dot-self"): _DOTLESS_DOMAIN_HOST_ONLY,
 }
 
 
@@ -202,7 +205,7 @@ def _actual_store(
         return stored
     if limitation.dropped:
         return None
-    return domains.domain, False
+    return domains.domain, limitation.host_only
 
 
 def _cookie_domain_params() -> Iterable[ParameterSet]:
@@ -268,8 +271,6 @@ def _local_host_params() -> Iterable[ParameterSet]:
         for cookie_domain in (None, host_domain):
             if host_id == "ipv6":
                 known = _IPV6_HOST_DROPPED
-            elif host_id == "localhost" and cookie_domain is not None:
-                known = _DOTLESS_DOMAIN_DROPPED.reason
             else:
                 known = None
             for source in ("request", "response"):
@@ -654,16 +655,7 @@ class TestCookiesMiddleware:
         [
             ("http://example-host/", "example-host.local"),
             ("http://127.0.0.1/", "127.0.0.1"),
-            pytest.param(
-                "http://example-host/",
-                "example-host",
-                marks=pytest.mark.xfail(
-                    reason=(
-                        "http.cookiejar accepts a dotless domain for a dotless "
-                        "host but never returns the resulting cookie"
-                    )
-                ),
-            ),
+            ("http://example-host/", "example-host"),
         ],
     )
     def test_explicit_local_domain(self, url: str, domain: str) -> None:

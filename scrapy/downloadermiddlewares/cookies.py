@@ -81,6 +81,18 @@ class CookiesMiddleware:
                     continue
                 cookie.domain = request_domain
 
+            if (
+                cookie_domain == request_domain
+                and "." not in request_domain
+                and ":" not in request_domain
+            ):
+                # http.cookiejar looks cookies up under the effective request
+                # host, which is "<host>.local" for a host without dots, and a
+                # cookie stored for the bare host never matches it. Store the
+                # cookie as host-only for the effective host instead.
+                cookie.domain = request_domain + ".local"
+                cookie.domain_specified = False
+
             jar.set_cookie_if_ok(cookie, request)
 
     @_warn_spider_arg
