@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import Any
 from urllib.parse import urlparse
 
@@ -138,6 +139,8 @@ def test_add_http_if_no_scheme_deprecated() -> None:
         ("/index.html", "file://"),
         ("./index.html", "file://"),
         ("../index.html", "file://"),
+        (r".\index.html", "file://"),
+        (r"..\index.html", "file://"),
         ("../../index.html", "file://"),
         ("./data/index.html", "file://"),
         (".hidden/data/index.html", "file://"),
@@ -150,6 +153,7 @@ def test_add_http_if_no_scheme_deprecated() -> None:
         ("www.example.com/index.html", "http://"),
         ("http://example.com", "http://"),
         ("http://example.com/index.html", "http://"),
+        ("x://example.com", "x://"),
         ("localhost", "http://"),
         ("localhost/index.html", "http://"),
         # some corner cases (default to http://)
@@ -161,18 +165,10 @@ def test_guess_scheme(url: str, expected: str):
     assert guess_scheme(url).startswith(expected)
 
 
-@pytest.mark.parametrize(
-    ("url", "expected", "reason"),
-    [
-        (
-            r"C:\absolute\path\to\a\file.html",
-            "file://",
-            "Windows filepath are not supported for scrapy shell",
-        ),
-    ],
-)
-def test_guess_scheme_skipped(url: str, expected: str, reason: str) -> None:
-    pytest.skip(reason)
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows drive paths")
+@pytest.mark.parametrize("path", [r"C:\folder\file.html", "C:/folder/file.html"])
+def test_guess_scheme_windows_drive(path: str) -> None:
+    assert guess_scheme(path) == "file:///C:/folder/file.html"
 
 
 class TestStripUrl:

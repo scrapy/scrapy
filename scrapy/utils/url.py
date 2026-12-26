@@ -115,7 +115,8 @@ def _is_windows_path(string: str) -> bool:
             r"""
             ^
             (
-                [a-z]:\\
+                [a-z]:(?:\\|/(?!/))  # drive path, but not a URL like x://example.com
+                | \.{1,2}\\
                 | \\\\
             )
             """,
