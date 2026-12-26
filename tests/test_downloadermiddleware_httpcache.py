@@ -491,7 +491,7 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
 
     @coroutine_test
     async def test_response_cacheability(self):
-        responses = [
+        responses: list[tuple[bool, int, dict[str, Any]]] = [
             # 304 is not cacheable no matter what servers sends
             (False, 304, {}),
             (False, 304, {"Last-Modified": self.yesterday}),
@@ -521,6 +521,8 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
             (True, 404, {"Cache-Control": "public, max-age=600"}),
             (True, 302, {"Expires": self.tomorrow}),
             (True, 200, {"Etag": "foo"}),
+            # Multiple Cache-Control headers should be treated correctly
+            (False, 200, {"Cache-Control": ["no-store", "max-age=300"]}),
         ]
         with self._middleware() as mw:
             for idx, (shouldcache, status, headers) in enumerate(responses):
