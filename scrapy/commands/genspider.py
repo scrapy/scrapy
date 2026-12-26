@@ -33,7 +33,7 @@ def sanitize_module_name(module_name: str) -> str:
 
 def extract_domain(url: str) -> str:
     """Extract domain name from URL string"""
-    return urlparse(url).netloc
+    return urlparse(url).hostname or ""
 
 
 def verify_url_scheme(url: str) -> str:

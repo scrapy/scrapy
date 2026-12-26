@@ -175,13 +175,18 @@ class TestGenspiderCommand(TestProjectBase):
             assert file_contents_after == file_contents_before
 
     @pytest.mark.parametrize(
-        ("url", "domain"),
+        ("url", "domain", "start_url"),
         [
-            ("test.com", "test.com"),
-            ("https://test.com", "test.com"),
+            ("example.com", "example.com", "https://example.com"),
+            ("https://example.com", "example.com", "https://example.com"),
+            (
+                "https://example.com:8443/news",
+                "example.com",
+                "https://example.com:8443/news",
+            ),
         ],
     )
-    def test_url(self, url: str, domain: str, proj_path: Path) -> None:
+    def test_url(self, url: str, domain: str, start_url: str, proj_path: Path) -> None:
         assert call("genspider", "--force", "test_name", url, cwd=proj_path) == 0
         spider = proj_path / self.project_name / "spiders" / "test_name.py"
         m = find_in_file(spider, r"allowed_domains\s*=\s*\[['\"](.+)['\"]\]")
@@ -189,7 +194,7 @@ class TestGenspiderCommand(TestProjectBase):
         assert m.group(1) == domain
         m = find_in_file(spider, r"start_urls\s*=\s*\[['\"](.+)['\"]\]")
         assert m is not None
-        assert m.group(1) == f"https://{domain}"
+        assert m.group(1) == start_url
 
     @pytest.mark.parametrize(
         ("url", "expected", "template"),
