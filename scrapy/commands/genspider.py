@@ -39,8 +39,18 @@ def extract_domain(url: str) -> str:
 def verify_url_scheme(url: str) -> str:
     """Check url for scheme and insert https if none found."""
     parsed = urlparse(url)
-    if parsed.scheme == "" and parsed.netloc == "":
-        parsed = urlparse("//" + url)._replace(scheme="https")
+    if parsed.scheme == "":
+        if parsed.netloc == "":
+            parsed = urlparse("//" + url)
+        parsed = parsed._replace(scheme="https")
+    elif parsed.netloc == "" and not url.startswith(f"{parsed.scheme}://"):
+        candidate = urlparse("//" + url)
+        try:
+            has_port = candidate.port is not None
+        except ValueError:
+            has_port = False
+        if has_port:
+            parsed = candidate._replace(scheme="https")
     return parsed.geturl()
 
 
