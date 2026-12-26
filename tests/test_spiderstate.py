@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from threading import Lock
+from typing import Any
 
 import pytest
 
@@ -12,9 +14,6 @@ from scrapy.spiders import Spider
 from scrapy.utils.misc import build_from_crawler
 from scrapy.utils.test import get_crawler
 from tests.utils.decorators import coroutine_test
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_deprecated_methods(tmp_path: Path) -> None:
@@ -93,3 +92,87 @@ async def test_spider_state_saving_signal_fires(tmp_path: Path) -> None:
     await ss._spider_closed(spider)
 
     assert saving_calls == [{"key": "value"}]
+
+
+@coroutine_test
+async def test_store_error_preserves_previous_state(tmp_path: Path) -> None:
+    jobdir = str(tmp_path)
+
+    spider = Spider(name="default")
+    crawler = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss = build_from_crawler(SpiderState, crawler)
+    await ss._spider_opened(spider)
+    spider.state["last_page"] = 250
+    await ss._spider_closed(spider)
+
+    spider2 = Spider(name="default")
+    crawler2 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss2 = build_from_crawler(SpiderState, crawler2)
+    await ss2._spider_opened(spider2)
+    assert spider2.state == {"last_page": 250}
+    spider2.state["last_page"] = 500
+    spider2.state["lock"] = Lock()
+    with pytest.raises(TypeError):
+        await ss2._spider_closed(spider2)
+
+    spider3 = Spider(name="default")
+    crawler3 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss3 = build_from_crawler(SpiderState, crawler3)
+    await ss3._spider_opened(spider3)
+    assert spider3.state == {"last_page": 250}
+    assert list(tmp_path.iterdir()) == [tmp_path / "spider.state"]
+
+
+@coroutine_test
+async def test_store_error_without_previous_state(tmp_path: Path) -> None:
+    jobdir = str(tmp_path)
+
+    spider = Spider(name="default")
+    crawler = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss = build_from_crawler(SpiderState, crawler)
+    await ss._spider_opened(spider)
+    spider.state["lock"] = Lock()
+    with pytest.raises(TypeError):
+        await ss._spider_closed(spider)
+
+    assert list(tmp_path.iterdir()) == []
+
+    spider2 = Spider(name="default")
+    crawler2 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss2 = build_from_crawler(SpiderState, crawler2)
+    await ss2._spider_opened(spider2)
+    assert spider2.state == {}
+
+
+@coroutine_test
+async def test_store_replace_error_preserves_previous_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobdir = str(tmp_path)
+
+    spider = Spider(name="default")
+    crawler = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss = build_from_crawler(SpiderState, crawler)
+    await ss._spider_opened(spider)
+    spider.state["last_page"] = 250
+    await ss._spider_closed(spider)
+
+    def fail_replace(self: Path, target: str | Path) -> Path:
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+
+    spider2 = Spider(name="default")
+    crawler2 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss2 = build_from_crawler(SpiderState, crawler2)
+    await ss2._spider_opened(spider2)
+    spider2.state["last_page"] = 500
+    with pytest.raises(OSError, match="replace failed"):
+        await ss2._spider_closed(spider2)
+
+    spider3 = Spider(name="default")
+    crawler3 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss3 = build_from_crawler(SpiderState, crawler3)
+    await ss3._spider_opened(spider3)
+    assert spider3.state == {"last_page": 250}
+    assert list(tmp_path.iterdir()) == [tmp_path / "spider.state"]
