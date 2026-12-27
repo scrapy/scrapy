@@ -1533,6 +1533,123 @@ class TestS3FilesStoreAsync:
         # close() is a no-op if there is no open client.
         await store.close()
 
+    @coroutine_test
+    async def test_close_waits_for_in_flight_client_creation(self) -> None:
+        enter_started = asyncio.Event()
+        allow_enter = asyncio.Event()
+        exit_count = 0
+        fake_client = object()
+
+        class BlockingClientCM:
+            async def __aenter__(self) -> Any:
+                enter_started.set()
+                await allow_enter.wait()
+                return fake_client
+
+            async def __aexit__(
+                self, exc_type: object, exc: object, tb: object
+            ) -> None:
+                nonlocal exit_count
+                exit_count += 1
+
+        fake_session = MagicMock()
+        fake_session.create_client.return_value = BlockingClientCM()
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        with mock.patch("aiobotocore.session.get_session", return_value=fake_session):
+            get_task = asyncio.create_task(store._get_aio_client())
+            await enter_started.wait()
+
+            close_task = asyncio.create_task(store.close())
+            await asyncio.sleep(0)
+            assert not close_task.done()
+
+            allow_enter.set()
+            assert await get_task is fake_client
+            await close_task
+
+        assert exit_count == 1
+        assert store._aio_client is None
+        assert store._aio_client_cm is None
+
+    @coroutine_test
+    async def test_get_aio_client_waits_for_in_flight_close(self) -> None:
+        exit_started = asyncio.Event()
+        allow_exit = asyncio.Event()
+        clients = [object(), object()]
+        created = 0
+        exit_count = 0
+
+        class BlockingCloseClientCM:
+            def __init__(self, client: Any, block_exit: bool) -> None:
+                self._client = client
+                self._block_exit = block_exit
+
+            async def __aenter__(self) -> Any:
+                return self._client
+
+            async def __aexit__(
+                self, exc_type: object, exc: object, tb: object
+            ) -> None:
+                nonlocal exit_count
+                if self._block_exit:
+                    exit_started.set()
+                    await allow_exit.wait()
+                exit_count += 1
+
+        def create_client(*args: Any, **kwargs: Any) -> BlockingCloseClientCM:
+            nonlocal created
+            cm = BlockingCloseClientCM(clients[created], block_exit=(created == 0))
+            created += 1
+            return cm
+
+        fake_session = MagicMock()
+        fake_session.create_client.side_effect = create_client
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        with mock.patch("aiobotocore.session.get_session", return_value=fake_session):
+            client1 = await store._get_aio_client()
+            assert client1 is clients[0]
+
+            close_task = asyncio.create_task(store.close())
+            await exit_started.wait()
+
+            get_task = asyncio.create_task(store._get_aio_client())
+            await asyncio.sleep(0)
+            assert not get_task.done()
+
+            allow_exit.set()
+            await close_task
+            client2 = await get_task
+            assert client2 is clients[1]
+            assert exit_count == 1
+
+            await store.close()
+            assert exit_count == 2
+
+    @coroutine_test
+    async def test_close_clears_client_on_aexit_error(self) -> None:
+        class FailingCloseClientCM:
+            async def __aenter__(self) -> Any:
+                return object()
+
+            async def __aexit__(
+                self, exc_type: object, exc: object, tb: object
+            ) -> None:
+                raise RuntimeError("close failed")
+
+        fake_session = MagicMock()
+        fake_session.create_client.return_value = FailingCloseClientCM()
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        with mock.patch("aiobotocore.session.get_session", return_value=fake_session):
+            await store._get_aio_client()
+            with pytest.raises(RuntimeError, match="close failed"):
+                await store.close()
+
+        assert store._aio_client is None
+        assert store._aio_client_cm is None
+
 
 class TestGCSFilesStore:
     @staticmethod
