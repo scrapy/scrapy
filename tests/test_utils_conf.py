@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -14,6 +16,7 @@ from scrapy.utils.conf import (
     feed_complete_default_values_from_settings,
     feed_process_params_from_cli,
     get_sources,
+    init_env,
 )
 
 if TYPE_CHECKING:
@@ -69,6 +72,24 @@ class TestBuildComponentList:
             "c": 22222222222222222222,
         }
         assert build_component_list(d, convert=lambda x: x) == ["b", "c", "a"]
+
+
+def test_init_env_named_project_without_syspath(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    monkeypatch.delenv("SCRAPY_SETTINGS_MODULE", raising=False)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    (tmp_path / "scrapy.cfg").write_text(
+        "[settings]\ndefault = demo.settings\nstaging = demo.staging\n",
+        encoding="utf-8",
+    )
+
+    init_env("staging", set_syspath=False)
+
+    assert os.environ["SCRAPY_SETTINGS_MODULE"] == "demo.staging"
+    assert str(tmp_path) not in sys.path
 
 
 def test_get_sources():
