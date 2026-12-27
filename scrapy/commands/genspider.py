@@ -39,9 +39,17 @@ def extract_domain(url: str) -> str:
 def verify_url_scheme(url: str) -> str:
     """Check url for scheme and insert https if none found."""
     parsed = urlparse(url)
-    if parsed.scheme == "" and parsed.netloc == "":
-        parsed = urlparse("//" + url)._replace(scheme="https")
-    return parsed.geturl()
+    if parsed.netloc:
+        # A protocol-relative URL (//example.com) has a netloc but no scheme.
+        return parsed._replace(scheme=parsed.scheme or "https").geturl()
+    if parsed.scheme:
+        # urlparse() reads the host in a host:port value (example.com:8080)
+        # as the scheme and the port as the path. Any other scheme-like
+        # prefix (mailto:user@example.com) is left alone.
+        port = parsed.path.split("/", 1)[0]
+        if not port.isdigit():
+            return url
+    return urlparse("//" + url)._replace(scheme="https").geturl()
 
 
 class Command(ScrapyCommand):
