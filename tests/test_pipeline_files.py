@@ -1415,6 +1415,29 @@ class TestS3FilesStore:
         assert urlparse(store.s3_client.meta.endpoint_url).scheme == expected
 
 
+class BlockingClientContextManager:
+    """Stand-in for the aiobotocore client context manager, blocking in
+    __aenter__() and __aexit__() until the corresponding event is set."""
+
+    def __init__(self) -> None:
+        self.client = object()
+        self.entered = asyncio.Event()
+        self.can_enter = asyncio.Event()
+        self.exiting = asyncio.Event()
+        self.can_exit = asyncio.Event()
+        self.exited = False
+
+    async def __aenter__(self) -> object:
+        self.entered.set()
+        await self.can_enter.wait()
+        return self.client
+
+    async def __aexit__(self, *args: object) -> None:
+        self.exiting.set()
+        await self.can_exit.wait()
+        self.exited = True
+
+
 @pytest.mark.requires_aiobotocore
 @pytest.mark.only_asyncio
 class TestS3FilesStoreAsync:
@@ -1532,6 +1555,58 @@ class TestS3FilesStoreAsync:
         assert store._aio_client is None
         # close() is a no-op if there is no open client.
         await store.close()
+
+    @coroutine_test
+    async def test_close_waits_for_client_being_created(self) -> None:
+        """close() must not miss a client whose creation is still in flight."""
+        store = S3FilesStore("s3://mybucket/export.csv")
+        client_cm = BlockingClientContextManager()
+        client_cm.can_exit.set()
+        with mock.patch("aiobotocore.session.get_session") as get_session:
+            get_session.return_value.create_client.return_value = client_cm
+            getter = asyncio.ensure_future(store._get_aio_client())
+            await client_cm.entered.wait()
+            closer = asyncio.ensure_future(store.close())
+            await asyncio.sleep(0)
+            # Without holding the lock, close() would see no client and
+            # return before the client is stored.
+            assert not closer.done()
+            client_cm.can_enter.set()
+            assert await getter is client_cm.client
+            await closer
+        assert client_cm.exited
+        assert store._aio_client is None
+        assert store._aio_client_cm is None
+
+    @coroutine_test
+    async def test_get_aio_client_waits_for_close(self) -> None:
+        """_get_aio_client() must not return a client that close() is closing."""
+        store = S3FilesStore("s3://mybucket/export.csv")
+        old_client_cm = BlockingClientContextManager()
+        old_client_cm.can_enter.set()
+        new_client_cm = BlockingClientContextManager()
+        new_client_cm.can_enter.set()
+        new_client_cm.can_exit.set()
+        with mock.patch("aiobotocore.session.get_session") as get_session:
+            get_session.return_value.create_client.side_effect = [
+                old_client_cm,
+                new_client_cm,
+            ]
+            assert await store._get_aio_client() is old_client_cm.client
+            closer = asyncio.ensure_future(store.close())
+            await old_client_cm.exiting.wait()
+            getter = asyncio.ensure_future(store._get_aio_client())
+            await asyncio.sleep(0)
+            # Without holding the lock, the getter would return the client
+            # whose __aexit__() is in flight.
+            assert not getter.done()
+            old_client_cm.can_exit.set()
+            await closer
+            # Once close() is done, a new client is created instead.
+            assert await getter is new_client_cm.client
+            await store.close()
+        assert old_client_cm.exited
+        assert new_client_cm.exited
 
 
 class TestGCSFilesStore:
