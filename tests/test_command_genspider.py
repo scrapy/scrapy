@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from scrapy.commands.genspider import extract_domain, verify_url_scheme
 from tests.utils.bases.commands import TestProjectBase
 from tests.utils.cmdline import call, proc, write_recording_editor
 
@@ -192,6 +193,33 @@ class TestGenspiderCommand(TestProjectBase):
         assert m.group(1) == f"https://{domain}"
 
     @pytest.mark.parametrize(
+        ("url", "expected_domain", "expected_start_url"),
+        [
+            ("localhost:8080", "localhost", "https://localhost:8080"),
+            ("example.com:8080", "example.com", "https://example.com:8080"),
+            ("example.com:8080/foo", "example.com", "https://example.com:8080/foo"),
+            ("//example.com", "example.com", "https://example.com"),
+            ("//example.com:8080/foo", "example.com", "https://example.com:8080/foo"),
+            ("http://localhost:8080", "localhost", "http://localhost:8080"),
+        ],
+    )
+    def test_url_host_port_and_protocol_relative(
+        self,
+        url: str,
+        expected_domain: str,
+        expected_start_url: str,
+        proj_path: Path,
+    ) -> None:
+        assert call("genspider", "--force", "test_name", url, cwd=proj_path) == 0
+        spider = proj_path / self.project_name / "spiders" / "test_name.py"
+        m = find_in_file(spider, r"allowed_domains\s*=\s*\[['\"](.+)['\"]\]")
+        assert m is not None
+        assert m.group(1) == expected_domain
+        m = find_in_file(spider, r"start_urls\s*=\s*\[['\"](.+)['\"]\]")
+        assert m is not None
+        assert m.group(1) == expected_start_url
+
+    @pytest.mark.parametrize(
         ("url", "expected", "template"),
         [
             # basic
@@ -290,3 +318,27 @@ class TestGenspiderStandaloneCommand:
             assert modify_time_after == modify_time_before
             file_contents_after = file_path.read_text(encoding="utf-8")
             assert file_contents_after == file_contents_before
+
+
+@pytest.mark.parametrize(
+    ("url", "expected_url", "expected_domain"),
+    [
+        ("test.com", "https://test.com", "test.com"),
+        ("test.com/path", "https://test.com/path", "test.com"),
+        ("https://test.com", "https://test.com", "test.com"),
+        ("http://test.com:8080/path", "http://test.com:8080/path", "test.com"),
+        ("localhost:8080", "https://localhost:8080", "localhost"),
+        ("example.com:8080", "https://example.com:8080", "example.com"),
+        ("example.com:8080/foo?a=1", "https://example.com:8080/foo?a=1", "example.com"),
+        ("//example.com", "https://example.com", "example.com"),
+        ("//example.com:8080/foo", "https://example.com:8080/foo", "example.com"),
+        ("[::1]:8080", "https://[::1]:8080", "::1"),
+        ("//[::1]:8080", "https://[::1]:8080", "::1"),
+    ],
+)
+def test_verify_url_scheme_and_extract_domain(
+    url: str, expected_url: str, expected_domain: str
+) -> None:
+    verified = verify_url_scheme(url)
+    assert verified == expected_url
+    assert extract_domain(verified) == expected_domain

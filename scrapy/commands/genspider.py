@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import string
 from importlib import import_module
@@ -31,17 +32,21 @@ def sanitize_module_name(module_name: str) -> str:
     return module_name
 
 
+_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+
+
 def extract_domain(url: str) -> str:
     """Extract domain name from URL string"""
-    return urlparse(url).netloc
+    return urlparse(url).hostname or ""
 
 
 def verify_url_scheme(url: str) -> str:
     """Check url for scheme and insert https if none found."""
-    parsed = urlparse(url)
-    if parsed.scheme == "" and parsed.netloc == "":
-        parsed = urlparse("//" + url)._replace(scheme="https")
-    return parsed.geturl()
+    if _SCHEME_RE.match(url):
+        return url
+    if url.startswith("//"):
+        return f"https:{url}"
+    return f"https://{url}"
 
 
 class Command(ScrapyCommand):
