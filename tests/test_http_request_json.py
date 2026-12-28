@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from decimal import Decimal
 from unittest import mock
 
 import pytest
@@ -171,6 +172,16 @@ class TestJsonRequest(TestRequestBase):
             kwargs = mock_dumps.call_args[1]
             assert kwargs["ensure_ascii"] is True
             assert kwargs["allow_nan"] is True
+
+    def test_replace_replacement_dumps_kwargs(self):
+        """Test that replace serializes data with the replacement dumps_kwargs"""
+        data1 = {"name1": "value1"}
+        data2 = {"name2": Decimal("1.25")}
+        dumps_kwargs = {"default": str}
+        r1 = self.request_class(url="http://www.example.com/", data=data1)
+        r2 = r1.replace(data=data2, dumps_kwargs=dumps_kwargs)
+        assert r2.body == json.dumps(data2, default=str, sort_keys=True).encode()
+        assert r2.dumps_kwargs == {"default": str, "sort_keys": True}
 
     def test_replacement_both_body_and_data_warns(self):
         """Test that we get a warning if both body and data are passed"""
