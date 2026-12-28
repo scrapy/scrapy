@@ -175,13 +175,23 @@ class TestGenspiderCommand(TestProjectBase):
             assert file_contents_after == file_contents_before
 
     @pytest.mark.parametrize(
-        ("url", "domain"),
+        ("url", "domain", "start_url"),
         [
-            ("test.com", "test.com"),
-            ("https://test.com", "test.com"),
+            ("test.com", "test.com", "https://test.com"),
+            ("https://test.com", "test.com", "https://test.com"),
+            ("localhost:8080", "localhost", "https://localhost:8080"),
+            ("example.com:8080", "example.com", "https://example.com:8080"),
+            ("//example.com", "example.com", "https://example.com"),
+            (
+                "https://example.com:8080/path",
+                "example.com",
+                "https://example.com:8080/path",
+            ),
         ],
     )
-    def test_url(self, url: str, domain: str, proj_path: Path) -> None:
+    def test_url(
+        self, url: str, domain: str, start_url: str, proj_path: Path
+    ) -> None:
         assert call("genspider", "--force", "test_name", url, cwd=proj_path) == 0
         spider = proj_path / self.project_name / "spiders" / "test_name.py"
         m = find_in_file(spider, r"allowed_domains\s*=\s*\[['\"](.+)['\"]\]")
@@ -189,7 +199,7 @@ class TestGenspiderCommand(TestProjectBase):
         assert m.group(1) == domain
         m = find_in_file(spider, r"start_urls\s*=\s*\[['\"](.+)['\"]\]")
         assert m is not None
-        assert m.group(1) == f"https://{domain}"
+        assert m.group(1) == start_url
 
     @pytest.mark.parametrize(
         ("url", "expected", "template"),
@@ -205,6 +215,8 @@ class TestGenspiderCommand(TestProjectBase):
             ("http://test.com/other/path", "http://test.com/other/path", "crawl"),
             ("test.com/other/path", "https://test.com/other/path", "crawl"),
             ("test.com", "https://test.com", "crawl"),
+            ("localhost:8080", "https://localhost:8080", "basic"),
+            ("//test.com", "https://test.com", "basic"),
             # xmlfeed
             ("https://test.com/feed.xml", "https://test.com/feed.xml", "xmlfeed"),
             ("http://test.com/feed.xml", "http://test.com/feed.xml", "xmlfeed"),

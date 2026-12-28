@@ -33,14 +33,16 @@ def sanitize_module_name(module_name: str) -> str:
 
 def extract_domain(url: str) -> str:
     """Extract domain name from URL string"""
-    return urlparse(url).netloc
+    return urlparse(url).hostname or ""
 
 
 def verify_url_scheme(url: str) -> str:
     """Check url for scheme and insert https if none found."""
     parsed = urlparse(url)
-    if parsed.scheme == "" and parsed.netloc == "":
+    if not parsed.netloc:
         parsed = urlparse("//" + url)._replace(scheme="https")
+    elif not parsed.scheme:
+        parsed = parsed._replace(scheme="https")
     return parsed.geturl()
 
 
