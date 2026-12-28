@@ -308,7 +308,9 @@ and a crawl that spans multiple domains can leak them to unintended hosts:
 
 * Headers in :setting:`DEFAULT_REQUEST_HEADERS` are sent to every host you
   crawl, including redirect targets. Set credentials per request instead, or
-  use :setting:`HTTPAUTH_DOMAIN` for HTTP authentication.
+  use :setting:`HTTPAUTH_DOMAIN` for HTTP authentication. Cross-host redirects
+  only drop the ``Authorization`` and ``Cookie`` headers, so for requests with
+  credentials in other headers, set :reqmeta:`dont_redirect` to ``True``.
 
 * The ``Referer`` header may disclose the URLs you crawl to other sites. The
   default :setting:`REFERRER_POLICY` already avoids sending the referrer from
