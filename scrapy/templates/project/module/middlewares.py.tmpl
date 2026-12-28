@@ -21,22 +21,22 @@ class ${ProjectName}SpiderMiddleware:
         crawler.signals.connect(s.spider_opened, signal=signals.spider_opened)
         return s
 
-    def process_spider_input(self, response, spider):
+    def process_spider_input(self, response):
         # Called for each response that goes through the spider
         # middleware and into the spider.
 
         # Should return None or raise an exception.
         return None
 
-    def process_spider_output(self, response, result, spider):
-        # Called with the results returned from the Spider, after
-        # it has processed the response.
+    async def process_spider_output(self, response, result):
+        # Called with an async iterator over the results returned from the
+        # Spider, after it has processed the response.
 
-        # Must return an iterable of Request, or item objects.
-        for i in result:
-            yield i
+        # Must be an async generator that yields Request or item objects.
+        async for item_or_request in result:
+            yield item_or_request
 
-    def process_spider_exception(self, response, exception, spider):
+    def process_spider_exception(self, response, exception):
         # Called when a spider or process_spider_input() method
         # (from other spider middleware) raises an exception.
 
@@ -65,7 +65,7 @@ class ${ProjectName}DownloaderMiddleware:
         crawler.signals.connect(s.spider_opened, signal=signals.spider_opened)
         return s
 
-    def process_request(self, request, spider):
+    def process_request(self, request):
         # Called for each request that goes through the downloader
         # middleware.
 
@@ -77,7 +77,7 @@ class ${ProjectName}DownloaderMiddleware:
         #   installed downloader middleware will be called
         return None
 
-    def process_response(self, request, response, spider):
+    def process_response(self, request, response):
         # Called with the response returned from the downloader.
 
         # Must either;
@@ -86,7 +86,7 @@ class ${ProjectName}DownloaderMiddleware:
         # - or raise IgnoreRequest
         return response
 
-    def process_exception(self, request, exception, spider):
+    def process_exception(self, request, exception):
         # Called when a download handler or a process_request()
         # (from other downloader middleware) raises an exception.
 

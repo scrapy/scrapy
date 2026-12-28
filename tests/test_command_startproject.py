@@ -14,6 +14,7 @@ import pytest
 import scrapy
 from scrapy.commands.startproject import IGNORE
 from scrapy.utils.test import get_testenv
+from tests.utils.bases.commands import TestProjectBase
 from tests.utils.cmdline import call, proc
 
 
@@ -119,7 +120,38 @@ def get_permissions_dict(
     return permissions_dict
 
 
-class TestStartprojectTemplates:
+class TestStartprojectTemplates(TestProjectBase):
+    def test_middlewares(self, proj_path: Path) -> None:
+        (proj_path / self.project_name / "spiders" / "myspider.py").write_text(
+            """
+import scrapy
+
+class MySpider(scrapy.Spider):
+    name = "myspider"
+    start_urls = ["data:,"]
+
+    def parse(self, response):
+        yield {"foo": "bar"}
+""",
+            encoding="utf-8",
+        )
+        self._append_settings(
+            proj_path / self.project_name,
+            f"""
+SPIDER_MIDDLEWARES = {{
+    "{self.project_name}.middlewares.TestprojectSpiderMiddleware": 543,
+}}
+DOWNLOADER_MIDDLEWARES = {{
+    "{self.project_name}.middlewares.TestprojectDownloaderMiddleware": 543,
+}}
+""",
+        )
+        returncode, _, log = proc("crawl", "myspider", cwd=proj_path)
+        assert returncode == 0
+        assert log.count("Spider opened: myspider") == 2
+        assert "'item_scraped_count': 1" in log
+        assert "ScrapyDeprecationWarning" not in log
+
     def test_startproject_template_override(self, tmp_path: Path) -> None:
         tmpl = tmp_path / "templates"
         tmpl_proj = tmpl / "project"
