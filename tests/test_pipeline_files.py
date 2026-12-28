@@ -1608,6 +1608,24 @@ class TestS3FilesStoreAsync:
         assert old_client_cm.exited
         assert new_client_cm.exited
 
+    @coroutine_test
+    async def test_close_forgets_client_if_aexit_raises(self) -> None:
+        """close() must forget the client even if __aexit__() fails."""
+        store = S3FilesStore("s3://mybucket/export.csv")
+        client_cm = mock.MagicMock()
+        client_cm.__aexit__.side_effect = RuntimeError("boom")
+        with mock.patch("aiobotocore.session.get_session") as get_session:
+            get_session.return_value.create_client.return_value = client_cm
+            assert await store._get_aio_client() is client_cm.__aenter__.return_value
+            with pytest.raises(RuntimeError, match="boom"):
+                await store.close()
+            # Without the finally block, the client would be kept and a second
+            # close() would exit it again.
+            assert store._aio_client is None
+            assert store._aio_client_cm is None
+            await store.close()
+        assert client_cm.__aexit__.await_count == 1
+
 
 class TestGCSFilesStore:
     @staticmethod

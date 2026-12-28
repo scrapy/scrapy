@@ -269,8 +269,13 @@ class S3FilesStore:
         # too, and no caller gets a client while it is being closed.
         async with self._aio_client_lock:
             if self._aio_client is not None:
-                await self._aio_client_cm.__aexit__(None, None, None)
-                self._aio_client = self._aio_client_cm = None
+                try:
+                    await self._aio_client_cm.__aexit__(None, None, None)
+                finally:
+                    # Forget the client even if __aexit__() fails or is
+                    # cancelled, so that it is neither handed out nor exited
+                    # a second time.
+                    self._aio_client = self._aio_client_cm = None
 
     def _onsuccess(self, boto_key: dict[str, Any]) -> StatInfo:
         last_modified = boto_key["LastModified"]
