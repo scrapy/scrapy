@@ -240,9 +240,13 @@ class TestVerifyUrlScheme:
             # with a scheme
             ("https://test.com", "https://test.com"),
             ("http://test.com:8080/other/path", "http://test.com:8080/other/path"),
+            ("https://user:pass@host:8080/path", "https://user:pass@host:8080/path"),
+            # with a scheme and without a netloc
+            ("file:///path", "file:///path"),
             # without a scheme
             ("test.com", "https://test.com"),
             ("test.com/other/path", "https://test.com/other/path"),
+            ("[::1]:8080", "https://[::1]:8080"),
             # without a scheme and with a port, which urlparse() parses as a
             # scheme (e.g. "localhost") followed by a path (e.g. "8080")
             ("localhost:8080", "https://localhost:8080"),
@@ -250,6 +254,8 @@ class TestVerifyUrlScheme:
             # protocol-relative
             ("//test.com", "https://test.com"),
             ("//test.com:8080/other/path", "https://test.com:8080/other/path"),
+            # empty
+            ("", "https://"),
         ],
     )
     def test_verify_url_scheme(self, url: str, expected: str) -> None:

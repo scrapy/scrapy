@@ -39,9 +39,9 @@ def extract_domain(url: str) -> str:
 def verify_url_scheme(url: str) -> str:
     """Check url for scheme and insert https if none found."""
     parsed = urlparse(url)
-    if not parsed.scheme or not parsed.netloc:
+    if not parsed.scheme or not url.lstrip().lower().startswith(f"{parsed.scheme}://"):
         # "localhost:8080" is parsed as scheme "localhost" without a netloc,
-        # so only a scheme followed by a netloc counts as a scheme.
+        # so only a scheme that the URL actually starts with counts as a scheme.
         parsed = urlparse("//" + url.removeprefix("//"))._replace(scheme="https")
     return parsed.geturl()
 
