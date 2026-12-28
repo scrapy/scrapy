@@ -76,7 +76,7 @@ class RFC2616Policy:
         self.always_store: bool = settings.getbool("HTTPCACHE_ALWAYS_STORE")
         self.ignore_schemes: list[str] = settings.getlist("HTTPCACHE_IGNORE_SCHEMES")
         self._cc_parsed: WeakKeyDictionary[
-            Request | Response, dict[bytes, bytes | None]
+            Request | Response, tuple[bytes, dict[bytes, bytes | None]]
         ] = WeakKeyDictionary()
         self.ignore_response_cache_controls: list[bytes] = [
             cc.encode()
@@ -84,15 +84,16 @@ class RFC2616Policy:
         ]
 
     def _parse_cachecontrol(self, r: Request | Response) -> dict[bytes, bytes | None]:
-        if r not in self._cc_parsed:
-            cch_values = r.headers.getlist(b"Cache-Control")
-            cch = b",".join(cch_values)
+        cch = b",".join(r.headers.getlist(b"Cache-Control"))
+        cached = self._cc_parsed.get(r)
+        if cached is None or cached[0] != cch:
             parsed = parse_cachecontrol(cch)
             if isinstance(r, Response):
                 for key in self.ignore_response_cache_controls:
                     parsed.pop(key, None)
-            self._cc_parsed[r] = parsed
-        return self._cc_parsed[r]
+            cached = (cch, parsed)
+            self._cc_parsed[r] = cached
+        return cached[1]
 
     def should_cache_request(self, request: Request) -> bool:
         if urlparse_cached(request).scheme in self.ignore_schemes:

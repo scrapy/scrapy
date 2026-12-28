@@ -239,8 +239,9 @@ class HttpCacheMiddleware:
         warnings = [
             warning
             for warning in cachedresponse.headers.getlist(b"Warning")
-            if warning.split(None, 1)[0].startswith(b"2")
+            if (parts := warning.split(None, 1)) and parts[0].startswith(b"2")
         ]
+        warnings.extend(response.headers.getlist(b"Warning"))
         cachedresponse.headers.update(response.headers)
         if warnings:
             cachedresponse.headers[b"Warning"] = warnings

@@ -780,6 +780,97 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
             assert res2.headers["Date"] == self.today.encode()
 
     @coroutine_test
+    async def test_freshen_response_respects_updated_cache_control(self):
+        headers = {
+            "Date": self.yesterday,
+            "Cache-Control": "max-age=60",
+            "Last-Modified": self.yesterday,
+        }
+        with self._middleware() as mw:
+            req0 = Request("http://example.com")
+            res0 = Response(req0.url, headers=headers)
+            await self._process_requestresponse(mw, req0, res0)
+
+            assert await mw.process_request(req0) is None
+            res304_no_store = Response(
+                req0.url,
+                status=304,
+                headers={"Date": self.today, "Cache-Control": "no-store"},
+            )
+            res1 = mw.process_response(req0, res304_no_store)
+            assert mw.policy.should_cache_response(res1, req0) is False
+            assert mw.stats.get_value("httpcache/uncacheable") == 1
+            assert mw.stats.get_value("httpcache/store") == 1
+
+            req1 = Request("http://example.com/extended")
+            res2 = Response(req1.url, headers=headers)
+            await self._process_requestresponse(mw, req1, res2)
+
+            assert await mw.process_request(req1) is None
+            res304_extended = Response(
+                req1.url,
+                status=304,
+                headers={"Date": self.today, "Cache-Control": "max-age=3600"},
+            )
+            res3 = mw.process_response(req1, res304_extended)
+            assert mw.policy._parse_cachecontrol(res3) == {b"max-age": b"3600"}
+            assert mw.stats.get_value("httpcache/store") == 3
+
+            res4 = await mw.process_request(req1)
+            assert isinstance(res4, Response)
+            assert "cached" in res4.flags
+            assert res4.headers[b"Cache-Control"] == b"max-age=3600"
+
+    @coroutine_test
+    async def test_freshen_response_combines_warning_headers(self):
+        headers = {
+            "Date": self.yesterday,
+            "Cache-Control": "max-age=60",
+            "Last-Modified": self.yesterday,
+            "Warning": ["110 - old", "214 - keep", ""],
+        }
+        with self._middleware() as mw:
+            req0 = Request("http://example.com")
+            res0 = Response(req0.url, headers=headers)
+            await self._process_requestresponse(mw, req0, res0)
+
+            assert await mw.process_request(req0) is None
+            res304 = Response(
+                req0.url,
+                status=304,
+                headers={
+                    "Date": self.today,
+                    "Warning": ["199 - revalidated", "299 - notice"],
+                },
+            )
+            res1 = mw.process_response(req0, res304)
+            expected = [b"214 - keep", b"199 - revalidated", b"299 - notice"]
+            assert res1.headers.getlist(b"Warning") == expected
+
+            res2 = await mw.process_request(req0)
+            assert isinstance(res2, Response)
+            assert "cached" in res2.flags
+            assert res2.headers.getlist(b"Warning") == expected
+
+    @coroutine_test
+    async def test_freshen_response_ignores_empty_warning_header(self):
+        headers = {
+            "Date": self.yesterday,
+            "Cache-Control": "max-age=60",
+            "Last-Modified": self.yesterday,
+            "Warning": ["   "],
+        }
+        with self._middleware() as mw:
+            req0 = Request("http://example.com")
+            res0 = Response(req0.url, headers=headers)
+            await self._process_requestresponse(mw, req0, res0)
+
+            assert await mw.process_request(req0) is None
+            res304 = Response(req0.url, status=304, headers={"Date": self.today})
+            res1 = mw.process_response(req0, res304)
+            assert b"Warning" not in res1.headers
+
+    @coroutine_test
     async def test_response_dated_in_the_future(self):
         # A Date header ahead of the local clock must not make the cached
         # response look aged.
