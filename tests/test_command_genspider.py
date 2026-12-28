@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from scrapy.commands.genspider import extract_domain, verify_url_scheme
 from tests.utils.bases.commands import TestProjectBase
 from tests.utils.cmdline import call, proc, write_recording_editor
 
@@ -179,6 +180,8 @@ class TestGenspiderCommand(TestProjectBase):
         [
             ("test.com", "test.com"),
             ("https://test.com", "test.com"),
+            ("localhost:8080", "localhost:8080"),
+            ("//test.com", "test.com"),
         ],
     )
     def test_url(self, url: str, domain: str, proj_path: Path) -> None:
@@ -228,6 +231,40 @@ class TestGenspiderCommand(TestProjectBase):
         m = find_in_file(spider, r"start_urls\s*=\s*\[['\"](.+)['\"]\]")
         assert m is not None
         assert m.group(1) == expected
+
+
+class TestVerifyUrlScheme:
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            # with a scheme
+            ("https://test.com", "https://test.com"),
+            ("http://test.com:8080/other/path", "http://test.com:8080/other/path"),
+            # without a scheme
+            ("test.com", "https://test.com"),
+            ("test.com/other/path", "https://test.com/other/path"),
+            # without a scheme and with a port, which urlparse() parses as a
+            # scheme (e.g. "localhost") followed by a path (e.g. "8080")
+            ("localhost:8080", "https://localhost:8080"),
+            ("test.com:8080/other/path", "https://test.com:8080/other/path"),
+            # protocol-relative
+            ("//test.com", "https://test.com"),
+            ("//test.com:8080/other/path", "https://test.com:8080/other/path"),
+        ],
+    )
+    def test_verify_url_scheme(self, url: str, expected: str) -> None:
+        assert verify_url_scheme(url) == expected
+
+    @pytest.mark.parametrize(
+        ("url", "domain"),
+        [
+            ("test.com", "test.com"),
+            ("localhost:8080", "localhost:8080"),
+            ("//test.com", "test.com"),
+        ],
+    )
+    def test_extract_domain(self, url: str, domain: str) -> None:
+        assert extract_domain(verify_url_scheme(url)) == domain
 
 
 class TestGenspiderStandaloneCommand:
