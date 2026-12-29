@@ -111,6 +111,23 @@ class TestCurlToRequestKwargs:
         }
         self._test_command(curl_command, expected_result)
 
+    def test_get_cookie_values_with_quotes_and_spaces(self):
+        curl_command = (
+            'curl "http://example.org/" -b \'sid=abc; prefs={"theme": "dark"}; '
+            "city=New York; lang=en'"
+        )
+        expected_result = {
+            "method": "GET",
+            "url": "http://example.org/",
+            "cookies": {
+                "sid": "abc",
+                "prefs": '{"theme": "dark"}',
+                "city": "New York",
+                "lang": "en",
+            },
+        }
+        self._test_command(curl_command, expected_result)
+
     def test_get_cookie_file_option(self):
         # curl reads cookies from a file when the value is not a key-value
         # pair; Scrapy ignores it.
