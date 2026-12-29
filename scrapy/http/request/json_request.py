@@ -63,10 +63,22 @@ class JsonRequest(Request):
                 "Both body and data passed. data will be ignored", stacklevel=2
             )
         elif not body_passed and data_passed:
-            kwargs["body"] = self._dumps(data)
+            if "dumps_kwargs" in kwargs:
+                kwargs["body"] = self._dumps_with_kwargs(data, kwargs["dumps_kwargs"])
+            else:
+                kwargs["body"] = self._dumps(data)
 
         return super().replace(*args, cls=cls, **kwargs)
 
     def _dumps(self, data: Any) -> str:
-        """Convert to JSON"""
+        """Convert to JSON using this request's options."""
         return json.dumps(data, **self._dumps_kwargs)
+
+    @staticmethod
+    def _dumps_with_kwargs(
+        data: Any, dumps_kwargs: dict[str, Any] | None
+    ) -> str:
+        """Convert replacement data using its replacement options."""
+        options = copy.deepcopy(dumps_kwargs) if dumps_kwargs is not None else {}
+        options.setdefault("sort_keys", True)
+        return json.dumps(data, **options)
