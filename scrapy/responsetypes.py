@@ -16,6 +16,19 @@ from scrapy.utils.python import binary_is_text, to_unicode
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+# Content types that say nothing about the actual format, so the response
+# class may still be guessed from the URL, file name or body.
+_GENERIC_MIMETYPES = {
+    "application/download",
+    "application/force-download",
+    "application/gzip",
+    "application/octet-stream",
+    "application/x-download",
+    "application/x-gzip",
+    "binary/octet-stream",
+}
+_BINARY_MAINTYPES = {"audio", "font", "image", "model", "video"}
+
 
 class ResponseTypes:
     CLASSES: ClassVar[dict[str, str]] = {
@@ -42,6 +55,22 @@ class ResponseTypes:
             self.mimetypes.readfp(f)
         for mimetype, cls in self.CLASSES.items():
             self.classes[mimetype] = load_object(cls)
+        self._known_mimetypes = {
+            mimetype
+            for types_map in self.mimetypes.types_map
+            for mimetype in types_map.values()
+        }
+
+    def _is_binary_mimetype(self, mimetype: str) -> bool:
+        maintype = mimetype.split("/", maxsplit=1)[0]
+        if maintype in _BINARY_MAINTYPES:
+            return True
+        return (
+            mimetype in self._known_mimetypes
+            and mimetype not in _GENERIC_MIMETYPES
+            and maintype != "text"
+            and not mimetype.endswith(("+json", "+xml"))
+        )
 
     def from_mimetype(self, mimetype: str) -> type[Response]:
         """Return the most appropriate Response class for the given mimetype"""
@@ -57,10 +86,13 @@ class ResponseTypes:
         header"""
         if content_encoding:
             return Response
-        mimetype = (
+        return self.from_mimetype(self._parse_mimetype(content_type))
+
+    @staticmethod
+    def _parse_mimetype(content_type: str | bytes) -> str:
+        return (
             to_unicode(content_type, encoding="latin-1").split(";")[0].strip().lower()
         )
-        return self.from_mimetype(mimetype)
 
     def from_content_disposition(
         self, content_disposition: str | bytes
@@ -79,15 +111,27 @@ class ResponseTypes:
     def from_headers(self, headers: Mapping[bytes, bytes]) -> type[Response]:
         """Return the most appropriate Response class by looking at the HTTP
         headers"""
-        cls = Response
+        return self._from_headers(headers) or Response
+
+    def _from_headers(self, headers: Mapping[bytes, bytes]) -> type[Response] | None:
+        # None means the headers do not decide the class, so it may still be
+        # guessed from the URL, file name or body. A binary content type
+        # decides for Response, even if the URL ends in .html.
         if b"Content-Type" in headers:
+            content_type = headers[b"Content-Type"]
             cls = self.from_content_type(
-                content_type=headers[b"Content-Type"],
+                content_type=content_type,
                 content_encoding=headers.get(b"Content-Encoding"),
             )
-        if cls is Response and b"Content-Disposition" in headers:
+            if cls is not Response:
+                return cls
+            if self._is_binary_mimetype(self._parse_mimetype(content_type)):
+                return Response
+        if b"Content-Disposition" in headers:
             cls = self.from_content_disposition(headers[b"Content-Disposition"])
-        return cls
+            if cls is not Response:
+                return cls
+        return None
 
     def from_filename(self, filename: str) -> type[Response]:
         """Return the most appropriate Response class from a file name"""
@@ -124,8 +168,10 @@ class ResponseTypes:
         the given arguments."""
         cls = Response
         if headers is not None:
-            cls = self.from_headers(headers)
-        if cls is Response and url is not None:
+            header_cls = self._from_headers(headers)
+            if header_cls is not None:
+                return header_cls
+        if url is not None:
             cls = self.from_filename(url)
         if cls is Response and filename is not None:
             cls = self.from_filename(filename)

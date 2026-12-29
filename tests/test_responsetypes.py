@@ -152,6 +152,34 @@ def test_from_headers(source: dict[str, list[str]], cls: type[Response]) -> None
             Response,
             id="content-disposition-and-url",
         ),
+        # A binary content type takes precedence over the URL and body.
+        pytest.param(
+            {
+                "headers": Headers({"Content-Type": ["application/pdf"]}),
+                "url": "http://www.example.com/report.html",
+                "body": b"%PDF-1.7",
+            },
+            Response,
+            id="binary-content-type-and-url",
+        ),
+        pytest.param(
+            {
+                "headers": Headers({"Content-Type": ["image/png"]}),
+                "url": "http://www.example.com/image",
+                "body": b"<html></html>",
+            },
+            Response,
+            id="binary-content-type-and-body",
+        ),
+        # A generic content type does not, so the URL is still used.
+        pytest.param(
+            {
+                "headers": Headers({"Content-Type": ["application/octet-stream"]}),
+                "url": "http://www.example.com/data.json",
+            },
+            JsonResponse,
+            id="generic-content-type-and-url",
+        ),
     ],
 )
 def test_from_args(source: dict[str, Any], cls: type[Response]) -> None:
