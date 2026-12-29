@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 from typing import IO, TYPE_CHECKING, Any, Protocol, Self, TypeAlias, cast
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlunparse
 from uuid import uuid4
 
 from twisted.internet.defer import Deferred, DeferredList, DeferredLock
@@ -60,6 +60,13 @@ logger = logging.getLogger(__name__)
 _FEED_URI_PLACEHOLDER_RE = re.compile(
     r"%\([^)]+\)[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgGcrsa]"
 )
+
+
+def _strip_uri_credentials(uri: str) -> str:
+    parsed = urlparse(uri)
+    if not (parsed.username or parsed.password):
+        return uri
+    return urlunparse(parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]))
 
 
 def apply_uri_params(uri_template: str, uri_params: dict[str, Any]) -> str:
@@ -112,7 +119,7 @@ def _check_mode(mode: str, storage: Any, uri: str | None = None) -> None:
         )
     supported: frozenset[str] | None = getattr(storage, "supported_modes", None)
     if supported is not None and mode not in supported:
-        suffix = f" (feed URI: {uri})" if uri else ""
+        suffix = f" (feed URI: {_strip_uri_credentials(uri)})" if uri else ""
         raise ValueError(
             f"{type(storage).__name__} does not support the {mode!r} feed "
             f"mode{suffix}. Supported modes: {', '.join(sorted(supported))}."
@@ -536,7 +543,9 @@ class FTPFeedStorage(BlockingFeedStorage):
     ):
         u = urlparse(uri)
         if not u.hostname:
-            raise ValueError(f"Got a storage URI without a hostname: {uri}")
+            raise ValueError(
+                f"Got a storage URI without a hostname: {_strip_uri_credentials(uri)}"
+            )
         self.host: str = u.hostname
         self.port: int = int(u.port or "21")
         self.username: str = u.username or ""
@@ -763,7 +772,7 @@ class FeedExporter:
                 resolved_uri = apply_uri_params(uri, uri_params)
             except KeyError as exc:
                 logger.error(
-                    f"Feed {uri!r} could not be opened: it contains a "
+                    f"Feed {_strip_uri_credentials(uri)!r} could not be opened: it contains a "
                     f"placeholder for {exc}, which is not a spider "
                     f"attribute and was not provided by the uri_params "
                     f"function."
@@ -830,7 +839,7 @@ class FeedExporter:
         that nothing is written to it."""
         slot._skipped = True
         logger.error(
-            f"Not writing {slot.uri} because it already exists and the feed "
+            f"Not writing {_strip_uri_credentials(slot.uri)} because it already exists and the feed "
             "mode is 'create'; its items are lost. To write it instead, remove "
             "the target, or set the mode feed option or the FEED_MODE setting "
             "to 'overwrite' or 'append' (-O implies 'overwrite').",
@@ -903,7 +912,10 @@ class FeedExporter:
             # In this case, the file is not stored, so no processing is required.
             return
 
-        logmsg = f"{slot.format} feed ({slot.itemcount} items) in: {slot.uri}"
+        logmsg = (
+            f"{slot.format} feed ({slot.itemcount} items) in: "
+            f"{_strip_uri_credentials(slot.uri)}"
+        )
         slot_type = type(slot.storage).__name__
         self.crawler.stats.inc_value(
             f"feedexport/item_count/{slot_type}", slot.itemcount
@@ -1054,7 +1066,7 @@ class FeedExporter:
                     "%%(batch_time)s or %%(batch_id)d must be in the feed URI (%s) if FEED_EXPORT_BATCH_ITEM_COUNT "
                     "setting or FEEDS.batch_item_count is specified and greater than 0. For more info see: "
                     "https://docs.scrapy.org/en/latest/topics/feed-exports.html#feed-export-batch-item-count",
-                    uri_template,
+                    _strip_uri_credentials(uri_template),
                 )
                 return False
         return True
@@ -1086,7 +1098,8 @@ class FeedExporter:
         if getattr(storage, "supported_modes", None) is None:
             logger.warning(
                 f"{type(storage).__name__} does not declare which feed modes it "
-                f"supports, so the mode feed option of the {uri} feed ({mode!r}) "
+                f"supports, so the mode feed option of the "
+                f"{_strip_uri_credentials(uri)} feed ({mode!r}) "
                 "may be ignored."
             )
             return
