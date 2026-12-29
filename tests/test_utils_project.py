@@ -94,6 +94,24 @@ def test_project_data_dir_from_scrapy_cfg(proj_path: Path) -> None:
 
 
 class TestGetProjectSettings:
+    def test_named_project(
+        self, proj_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (proj_path / "scrapy.cfg").write_text(
+            "[settings]\n"
+            "default = tests.test_cmdline.settings\n"
+            "staging = tests.test_cmdline_crawl_with_pipeline.test_spider.settings\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sys, "path", sys.path.copy())
+        monkeypatch.setattr(os, "environ", os.environ.copy())
+        monkeypatch.delenv("SCRAPY_SETTINGS_MODULE", raising=False)
+        monkeypatch.setenv("SCRAPY_PROJECT", "staging")
+
+        settings = get_project_settings()
+
+        assert settings["BOT_NAME"] == "test_spider"
+
     def test_valid_envvar(self):
         value = "tests.test_cmdline.settings"
         envvars = {
