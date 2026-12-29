@@ -1791,6 +1791,35 @@ class TestFTPFileStore:
 
         assert stat["last_modified"] == expected
 
+    @pytest.mark.parametrize(
+        ("timeout", "expected_args"),
+        [
+            (300, ("example.com", 21, 300)),
+            (None, ("example.com", 21)),
+        ],
+    )
+    @inline_callbacks_test
+    def test_stat_timeout(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        timeout: float | None,
+        expected_args: tuple[object, ...],
+    ) -> Any:
+        ftp = MagicMock()
+        ftp.__enter__.return_value = ftp
+        ftp.voidcmd.return_value = "213 20191201010203"
+        ftp.retrbinary.side_effect = lambda command, callback: callback(b"data")
+        monkeypatch.setattr(files, "FTP", lambda: ftp)
+        store = FTPFilesStore(
+            "ftp://example.com:21/",
+            FTP_USERNAME="anonymous",
+            FTP_PASSWORD="guest",
+            UPLOAD_TIMEOUT=timeout,
+        )
+        yield store.stat_file("full/filename", info=DUMMY_SPIDER_INFO)
+
+        ftp.connect.assert_called_once_with(*expected_args)
+
     @inline_callbacks_test
     def test_persist_active_mode(self):
         data = b"active mode"
