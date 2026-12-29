@@ -16,7 +16,10 @@ def ftp_makedirs_cwd(ftp: FTP, path: str, first_call: bool = True) -> None:
     try:
         ftp.cwd(path)
     except error_perm:
-        ftp_makedirs_cwd(ftp, dirname(path), False)
+        parent = dirname(path)
+        if parent == path:
+            raise
+        ftp_makedirs_cwd(ftp, parent, False)
         ftp.mkd(path)
         if first_call:
             ftp.cwd(path)

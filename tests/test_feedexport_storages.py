@@ -4,6 +4,7 @@ import logging
 import string
 import sys
 import tempfile
+from ftplib import error_perm
 from io import BytesIO
 from pathlib import Path
 from ssl import SSLCertVerificationError
@@ -269,6 +270,23 @@ class TestFTPFeedStorage:
             ValueError, match="Got a storage URI without a hostname: ftp:///some_path"
         ):
             FTPFeedStorage("ftp:///some_path")
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "ftp://example.com/file.json",
+            "ftp://example.com/dir/file.json",
+        ],
+    )
+    def test_makedirs_cwd_stops_at_root(self, uri: str) -> None:
+        ftp = mock.MagicMock()
+        ftp.__enter__.return_value = ftp
+        ftp.cwd.side_effect = error_perm("550 permission denied")
+        with (
+            mock.patch("scrapy.utils._ftp.FTP", return_value=ftp),
+            pytest.raises(error_perm, match="550 permission denied"),
+        ):
+            FTPFeedStorage(uri)._store_in_thread(BytesIO(b"data"))
 
 
 class MyBlockingFeedStorage(BlockingFeedStorage):
