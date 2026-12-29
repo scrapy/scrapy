@@ -59,6 +59,21 @@ for argument in safe_to_ignore_arguments:
     curl_parser.add_argument(*argument, action="store_true")
 
 
+# cURL accepts unquoted values with spaces and embedded quotes. Only a
+# fully quoted value can contain a semicolon without starting another pair.
+_COOKIE_PAIR_RE = re.compile(
+    r'(?:^|;)\s*([^=;\s]+)\s*=\s*("(?:[^"\\]|\\.)*"(?=\s*(?:;|$))|[^;]*)'
+)
+
+
+def _parse_cookies(value: str) -> dict[str, str]:
+    cookie = SimpleCookie()
+    return {
+        name: cookie.value_decode(raw.rstrip())[0]
+        for name, raw in _COOKIE_PAIR_RE.findall(value)
+    }
+
+
 def _parse_headers_and_cookies(
     parsed_args: argparse.Namespace,
 ) -> tuple[list[tuple[str, str | bytes | None]], dict[str, str]]:
@@ -75,8 +90,7 @@ def _parse_headers_and_cookies(
             continue
         name = name.strip()
         if name.title() == "Cookie":
-            for name, morsel in SimpleCookie(val or "").items():
-                cookies[name] = morsel.value
+            cookies.update(_parse_cookies(val or ""))
         else:
             headers.append((name, val))
 
@@ -85,8 +99,7 @@ def _parse_headers_and_cookies(
         # Scrapy will only support key-value pairs.
         if "=" not in cookie_param:
             continue
-        for name, morsel in SimpleCookie(cookie_param).items():
-            cookies[name] = morsel.value
+        cookies.update(_parse_cookies(cookie_param))
 
     if parsed_args.auth:
         user, _, password = parsed_args.auth.partition(":")
