@@ -420,3 +420,39 @@ class TestCurlToRequestKwargs:
     def test_empty_command_error(self):
         with pytest.raises(ValueError, match="A curl command must start"):
             curl_to_request_kwargs("")
+
+
+@pytest.mark.parametrize("option", ["-b", "-H"])
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            'sid=abc; prefs={"theme":"dark"}; lang=en',
+            {"sid": "abc", "prefs": '{"theme":"dark"}', "lang": "en"},
+        ),
+        (
+            "sid=abc; city=New York; lang=en",
+            {"sid": "abc", "city": "New York", "lang": "en"},
+        ),
+        (
+            'sid=abc; city=New York; quoted="one;two"; lang=en',
+            {"sid": "abc", "city": "New York", "quoted": "one;two", "lang": "en"},
+        ),
+        (
+            "empty=; repeated=old; repeated=new; bad name=skip; path=/; end=ok",
+            {"empty": "", "repeated": "new", "end": "ok"},
+        ),
+        (
+            r'quoted="one\054two"; malformed="a"b"; end=ok',
+            {"quoted": "one,two", "malformed": '"a"b"', "end": "ok"},
+        ),
+        ("first=good; bad=one\ntwo; last=good", {"first": "good", "last": "good"}),
+    ],
+)
+def test_from_curl_preserves_cookie_values(
+    option: str, raw: str, expected: dict[str, str]
+) -> None:
+    if option == "-H":
+        raw = f"Cookie: {raw}"
+    request = Request.from_curl(f"curl https://example.com/ {option} '{raw}'")
+    assert request.cookies == expected
