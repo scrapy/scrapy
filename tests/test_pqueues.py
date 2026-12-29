@@ -454,6 +454,56 @@ class TestDownloaderAwarePriorityQueue:
         assert "example-slot" in queue
         assert "other-slot" not in queue
 
+    def test_empty_slot_from_dropped_push_does_not_hide_other_slots(
+        self, downloader: MockDownloader
+    ) -> None:
+        crawler = get_crawler(Spider)
+        crawler.engine = Mock(downloader=downloader)
+        queue = build_from_crawler(
+            DownloaderAwarePriorityQueue,
+            crawler,
+            downstream_queue_cls=DroppingFifoMemoryQueue,
+            key="",
+        )
+        dropped = Request("https://example.org/a", meta={"drop": True})
+        dropped.meta[Downloader.DOWNLOAD_SLOT] = "slot-a"
+        req_b = Request("https://example.org/b")
+        req_b.meta[Downloader.DOWNLOAD_SLOT] = "slot-b"
+        queue.push(dropped)
+        queue.push(req_b)
+
+        assert len(queue) == 1
+        assert queue.next_priority() == 0
+        assert _peek(queue).url == req_b.url
+        assert _pop(queue).url == req_b.url
+        assert len(queue) == 0
+        assert queue.pop() is None
+        queue.close()
+
+    def test_empty_restored_slot_does_not_hide_other_slots(
+        self, downloader: MockDownloader
+    ) -> None:
+        crawler = get_crawler(Spider)
+        crawler.engine = Mock(downloader=downloader)
+        queue = build_from_crawler(
+            DownloaderAwarePriorityQueue,
+            crawler,
+            downstream_queue_cls=FifoMemoryQueue,
+            key="",
+            startprios={"slot-a": [0]},
+        )
+        req_b = Request("https://example.org/b")
+        req_b.meta[Downloader.DOWNLOAD_SLOT] = "slot-b"
+        queue.push(req_b)
+
+        assert len(queue) == 1
+        assert queue.next_priority() == 0
+        assert _peek(queue).url == req_b.url
+        assert _pop(queue).url == req_b.url
+        assert len(queue) == 0
+        assert queue.pop() is None
+        queue.close()
+
 
 def test_slot_directory_removed_when_slot_drains(tmp_path: Path) -> None:
     crawler = get_crawler(Spider)

@@ -441,7 +441,24 @@ class DownloaderAwarePriorityQueue:
             queue.changed = False
             self.changed = True
 
+    def _drop_empty_slots(self) -> None:
+        # A slot can be empty without ever holding a request, e.g. when a
+        # push fails to serialize, a downstream queue drops the request, or
+        # a resumed job records a slot with no queue to restore. Keeping it
+        # would let it win slot selection and hide requests in other slots.
+        for slot, queue in list(self.pqueues.items()):
+            if len(queue) == 0:
+                del self.pqueues[slot]
+                queue.close()
+                self.changed = True
+                if self.key:
+                    # Reclaim the slot directory; rmdir leaves it alone if
+                    # the downstream queues did not remove all their files.
+                    with suppress(OSError):
+                        Path(self.key, _path_safe(slot)).rmdir()
+
     def pop(self) -> Request | None:
+        self._drop_empty_slots()
         stats = self._downloader_interface.stats(self.pqueues)
 
         if not stats:
@@ -451,15 +468,7 @@ class DownloaderAwarePriorityQueue:
         queue = self.pqueues[slot]
         request = queue.pop()
         self._collect_change(queue)
-        if len(queue) == 0:
-            del self.pqueues[slot]
-            queue.close()
-            self.changed = True
-            if self.key:
-                # Reclaim the slot directory; rmdir leaves it alone if the
-                # downstream queues did not remove all their files.
-                with suppress(OSError):
-                    Path(self.key, _path_safe(slot)).rmdir()
+        self._drop_empty_slots()
         return request
 
     def push(self, request: Request) -> None:
@@ -478,6 +487,7 @@ class DownloaderAwarePriorityQueue:
         Raises :exc:`NotImplementedError` if the underlying queue class does
         not implement a ``peek`` method, which is optional for queues.
         """
+        self._drop_empty_slots()
         stats = self._downloader_interface.stats(self.pqueues)
         if not stats:
             return None
@@ -486,6 +496,7 @@ class DownloaderAwarePriorityQueue:
         return queue.peek()
 
     def next_priority(self) -> int | None:
+        self._drop_empty_slots()
         if not self.pqueues:
             return None
         stats = self._downloader_interface.stats(self.pqueues)
