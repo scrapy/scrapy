@@ -111,6 +111,56 @@ class TestCurlToRequestKwargs:
         }
         self._test_command(curl_command, expected_result)
 
+    @pytest.mark.parametrize("option", ["-b", "--cookie", "-H", "--header"])
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [("prefs", '{"theme":"dark"}'), ("city", "New York")],
+    )
+    def test_cookie_values(self, option: str, name: str, value: str) -> None:
+        cookies = {"sid": "abc", name: value, "lang": "en"}
+        cookie_string = f"sid=abc; {name}={value}; lang=en"
+        argument = (
+            f"{option} 'Cookie: {cookie_string}'"
+            if option in {"-H", "--header"}
+            else f"{option} '{cookie_string}'"
+        )
+        request = Request.from_curl(f"curl 'https://example.com/' {argument}")
+        assert request.cookies == cookies
+
+    @pytest.mark.parametrize("value", ['{"theme":"dark"}', "New York"])
+    def test_cookie_values_round_trip(self, value: str) -> None:
+        cookies = {"sid": "abc", "prefs": value, "lang": "en"}
+        request = Request("https://example.com/", cookies=cookies)
+        assert Request.from_curl(request.to_curl()).cookies == cookies
+
+    @pytest.mark.parametrize("option", ["-b", "-H"])
+    @pytest.mark.parametrize(
+        ("cookie_string", "cookies"),
+        [
+            ("token=abc==; empty=", {"token": "abc==", "empty": ""}),
+            (" a = 1 ; ; invalid; =ignored; b=2;", {"a": "1", "b": "2"}),
+            ('quoted="New York"; lang=en', {"quoted": '"New York"', "lang": "en"}),
+            ("a=1; a=2", {"a": "2"}),
+            ("", {}),
+        ],
+    )
+    def test_cookie_pairs(
+        self, option: str, cookie_string: str, cookies: dict[str, str]
+    ) -> None:
+        argument = (
+            f"-H 'Cookie: {cookie_string}'"
+            if option == "-H"
+            else f"{option} '{cookie_string}'"
+        )
+        request = Request.from_curl(f"curl 'https://example.com/' {argument}")
+        assert request.cookies == cookies
+
+    def test_cookie_options_override_headers(self) -> None:
+        request = Request.from_curl(
+            "curl 'https://example.com/' -H 'Cookie: a=1; b=2' -b 'a=3' -b 'c=4'"
+        )
+        assert request.cookies == {"a": "3", "b": "2", "c": "4"}
+
     def test_get_cookie_file_option(self):
         # curl reads cookies from a file when the value is not a key-value
         # pair; Scrapy ignores it.

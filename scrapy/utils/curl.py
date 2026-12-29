@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import re
 import warnings
-from http.cookies import SimpleCookie
 from shlex import quote, split
 from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlparse
@@ -59,6 +58,16 @@ for argument in safe_to_ignore_arguments:
     curl_parser.add_argument(*argument, action="store_true")
 
 
+def _parse_cookie_header(value: str) -> dict[str, str]:
+    cookies: dict[str, str] = {}
+    for pair in value.split(";"):
+        name, separator, cookie_value = pair.partition("=")
+        name = name.strip()
+        if separator and name:
+            cookies[name] = cookie_value.strip()
+    return cookies
+
+
 def _parse_headers_and_cookies(
     parsed_args: argparse.Namespace,
 ) -> tuple[list[tuple[str, str | bytes | None]], dict[str, str]]:
@@ -75,8 +84,7 @@ def _parse_headers_and_cookies(
             continue
         name = name.strip()
         if name.title() == "Cookie":
-            for name, morsel in SimpleCookie(val or "").items():
-                cookies[name] = morsel.value
+            cookies.update(_parse_cookie_header(val or ""))
         else:
             headers.append((name, val))
 
@@ -85,8 +93,7 @@ def _parse_headers_and_cookies(
         # Scrapy will only support key-value pairs.
         if "=" not in cookie_param:
             continue
-        for name, morsel in SimpleCookie(cookie_param).items():
-            cookies[name] = morsel.value
+        cookies.update(_parse_cookie_header(cookie_param))
 
     if parsed_args.auth:
         user, _, password = parsed_args.auth.partition(":")
