@@ -973,12 +973,8 @@ class FeedExporter:
             self._export_lock.release()
 
     async def _export_item(self, item: Any, spider: Spider) -> None:
-        slots = []
-        for slot in self.slots:
+        for index, slot in enumerate(self.slots):
             if not slot.filter.accepts(item):
-                slots.append(
-                    slot
-                )  # if slot doesn't accept item, continue with next slot
                 continue
 
             processor = self.processors[slot.uri_template]
@@ -1016,8 +1012,7 @@ class FeedExporter:
                         spider=spider,
                         uri_template=slot.uri_template,
                     )
-            slots.append(slot)
-        self.slots = slots
+                    self.slots[index] = slot
 
     def _load_components(self, setting_prefix: str) -> dict[str, Any]:
         conf = without_none_values(

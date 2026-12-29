@@ -297,6 +297,28 @@ class TestBatchDeliveries:
                 assert got_batch == expected_batch
 
     @coroutine_test
+    async def test_export_error_in_another_feed(
+        self, mockserver: MockServer, tmp_path: Path
+    ) -> None:
+        """An item that fills up a batch of a feed and cannot be exported to
+        another feed does not affect how later items are exported."""
+        # Complex numbers are not JSON serializable.
+        items = [{"foo": 1j}, {"foo": "bar1"}, {"foo": "bar2"}]
+        settings = {
+            "FEEDS": {
+                unique_path(tmp_path) / "%(batch_id)d.csv": {
+                    "format": "csv",
+                    "batch_item_count": 1,
+                },
+                unique_path(tmp_path) / "items.jsonl": {"format": "jsonlines"},
+            },
+        }
+        assert await export_batches(mockserver, items, settings) == {
+            "csv": [b"foo\r\n1j\r\n", b"foo\r\nbar1\r\n", b"foo\r\nbar2\r\n"],
+            "jsonlines": [b'{"foo": "bar1"}\n{"foo": "bar2"}\n'],
+        }
+
+    @coroutine_test
     async def test_batch_path_differ(
         self, mockserver: MockServer, tmp_path: Path
     ) -> None:
