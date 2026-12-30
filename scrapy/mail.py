@@ -143,7 +143,7 @@ class MailSender:
         if self.debug:
             logger.debug(
                 "Debug mail sent OK: To=%(mailto)s Cc=%(mailcc)s "
-                'Subject="%(mailsubject)s" Attachs=%(mailattachs)d',
+                'Subject="%(mailsubject)s" Attachments=%(mailattachs)d',
                 {
                     "mailto": to,
                     "mailcc": cc,
@@ -166,7 +166,7 @@ class MailSender:
     ) -> None:
         logger.info(
             "Mail sent OK: To=%(mailto)s Cc=%(mailcc)s "
-            'Subject="%(mailsubject)s" Attachs=%(mailattachs)d',
+            'Subject="%(mailsubject)s" Attachments=%(mailattachs)d',
             {
                 "mailto": to,
                 "mailcc": cc,
@@ -186,7 +186,7 @@ class MailSender:
         errstr = str(failure.value)
         logger.error(
             "Unable to send mail: To=%(mailto)s Cc=%(mailcc)s "
-            'Subject="%(mailsubject)s" Attachs=%(mailattachs)d'
+            'Subject="%(mailsubject)s" Attachments=%(mailattachs)d'
             "- %(mailerr)s",
             {
                 "mailto": to,
