@@ -93,3 +93,24 @@ async def test_spider_state_saving_signal_fires(tmp_path: Path) -> None:
     await ss._spider_closed(spider)
 
     assert saving_calls == [{"key": "value"}]
+
+
+@coroutine_test
+async def test_unpicklable_state_keeps_previous_file(tmp_path: Path) -> None:
+    jobdir = str(tmp_path)
+    spider = Spider(name="default")
+    crawler = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss = build_from_crawler(SpiderState, crawler)
+    await ss._spider_opened(spider)
+    spider.state["one"] = 1
+    await ss._spider_closed(spider)
+
+    spider.state["bad"] = lambda: None  # noqa: E731
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        ss._persist_state(spider)
+
+    spider2 = Spider(name="default")
+    crawler2 = get_crawler(Spider, {"JOBDIR": jobdir})
+    ss2 = build_from_crawler(SpiderState, crawler2)
+    await ss2._spider_opened(spider2)
+    assert spider2.state == {"one": 1}
