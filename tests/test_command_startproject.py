@@ -9,9 +9,12 @@ from pathlib import Path
 from shutil import copytree
 from stat import S_IWRITE as ANYONE_WRITE_PERMISSION
 
+import pytest
+
 import scrapy
 from scrapy.commands.startproject import IGNORE
 from scrapy.utils.test import get_testenv
+from tests.utils.bases.commands import TestProjectBase
 from tests.utils.cmdline import call, proc
 
 
@@ -77,6 +80,18 @@ class TestStartprojectCommand:
         assert call("startproject", project_name, cwd=tmp_path) == 0
         self._assert_files_exist(project_path, project_name)
 
+    @pytest.mark.parametrize("project_name", ["class", "None", "async"])
+    def test_startproject_keyword(self, tmp_path: Path, project_name: str) -> None:
+        ret, out, _ = proc("startproject", project_name, cwd=tmp_path)
+        assert ret == 1
+        assert f"Error: Project name {project_name!r} is a Python keyword" in out
+        assert not (tmp_path / project_name).exists()
+
+    @pytest.mark.parametrize("project_name", ["match", "_"])
+    def test_startproject_soft_keyword(self, tmp_path: Path, project_name: str) -> None:
+        assert call("startproject", project_name, cwd=tmp_path) == 0
+        self._assert_files_exist(tmp_path / project_name, project_name)
+
 
 def get_permissions_dict(
     path: str | os.PathLike[str], renamings=None, ignore=None
@@ -105,7 +120,38 @@ def get_permissions_dict(
     return permissions_dict
 
 
-class TestStartprojectTemplates:
+class TestStartprojectTemplates(TestProjectBase):
+    def test_middlewares(self, proj_path: Path) -> None:
+        (proj_path / self.project_name / "spiders" / "myspider.py").write_text(
+            """
+import scrapy
+
+class MySpider(scrapy.Spider):
+    name = "myspider"
+    start_urls = ["data:,"]
+
+    def parse(self, response):
+        yield {"foo": "bar"}
+""",
+            encoding="utf-8",
+        )
+        self._append_settings(
+            proj_path / self.project_name,
+            f"""
+SPIDER_MIDDLEWARES = {{
+    "{self.project_name}.middlewares.TestprojectSpiderMiddleware": 543,
+}}
+DOWNLOADER_MIDDLEWARES = {{
+    "{self.project_name}.middlewares.TestprojectDownloaderMiddleware": 543,
+}}
+""",
+        )
+        returncode, _, log = proc("crawl", "myspider", cwd=proj_path)
+        assert returncode == 0
+        assert log.count("Spider opened: myspider") == 2
+        assert "'item_scraped_count': 1" in log
+        assert "ScrapyDeprecationWarning" not in log
+
     def test_startproject_template_override(self, tmp_path: Path) -> None:
         tmpl = tmp_path / "templates"
         tmpl_proj = tmpl / "project"

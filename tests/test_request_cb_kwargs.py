@@ -177,13 +177,13 @@ async def test_callback_kwargs(
             if key in line.getMessage():
                 exceptions[key] = line
     takes_less_exc_info = exceptions["takes_less"].exc_info
-    assert takes_less_exc_info is not None
+    assert takes_less_exc_info
     assert takes_less_exc_info[0] is TypeError
     assert str(takes_less_exc_info[1]).endswith(
         "parse_takes_less() got an unexpected keyword argument 'number'"
     )
     takes_more_exc_info = exceptions["takes_more"].exc_info
-    assert takes_more_exc_info is not None
+    assert takes_more_exc_info
     assert takes_more_exc_info[0] is TypeError
     assert str(takes_more_exc_info[1]).endswith(
         "parse_takes_more() missing 1 required positional argument: 'other'"

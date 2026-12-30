@@ -14,6 +14,8 @@ from scrapy.utils.decorators import _warn_spider_arg
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from _typeshed import SupportsRichComparisonT
+
     from scrapy import Spider
     from scrapy.crawler import Crawler
 
@@ -81,12 +83,16 @@ class StatsCollector(MutableMapping[str, Any]):
         d = self._stats
         d[key] = d.setdefault(key, start) + count
 
-    def max_value(self, key: str, value: Any, spider: Spider | None = None) -> None:
+    def max_value(
+        self, key: str, value: SupportsRichComparisonT, spider: Spider | None = None
+    ) -> None:
         """Set the *key* stat to *value* if it is not set or lower than
         *value*."""
         self._stats[key] = max(self._stats.setdefault(key, value), value)
 
-    def min_value(self, key: str, value: Any, spider: Spider | None = None) -> None:
+    def min_value(
+        self, key: str, value: SupportsRichComparisonT, spider: Spider | None = None
+    ) -> None:
         """Set the *key* stat to *value* if it is not set or higher than
         *value*."""
         self._stats[key] = min(self._stats.setdefault(key, value), value)

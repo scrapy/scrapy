@@ -903,8 +903,7 @@ class FilesPipeline(MediaPipeline):
     ) -> str:
         path = self.file_path(request, response=response, info=info, item=item)
         buf = BytesIO(response.body)
-        checksum = hashlib.file_digest(buf, self.store.checksum_algorithm).hexdigest()
-        buf.seek(0)
+        checksum = hashlib.new(self.store.checksum_algorithm, response.body).hexdigest()
         await ensure_awaitable(self.store.persist_file(path, buf, info))
         return checksum
 
