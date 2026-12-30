@@ -3,6 +3,7 @@ Extension for processing data before they are exported to feeds.
 """
 
 from bz2 import BZ2File
+from contextlib import ExitStack
 from gzip import GzipFile
 from io import IOBase
 from lzma import LZMAFile
@@ -125,6 +126,7 @@ class PostProcessingManager(IOBase):
     def __init__(
         self, plugins: list[Any], file: IO[bytes], feed_options: dict[str, Any]
     ) -> None:
+        self._closers = ExitStack()
         self.plugins = self._load_plugins(plugins)
         self.file = file
         self.feed_options = feed_options
@@ -148,7 +150,7 @@ class PostProcessingManager(IOBase):
         """
         Close the target file along with all the plugins.
         """
-        self.head_plugin.close()
+        self._closers.close()
 
     def writable(self) -> bool:
         return True
@@ -160,4 +162,6 @@ class PostProcessingManager(IOBase):
         prev = self.file
         for plugin in self.plugins[::-1]:
             prev = plugin(prev, self.feed_options)
+            # Each plugin must flush before its downstream plugin closes.
+            self._closers.callback(prev.close)
         return prev

@@ -37,7 +37,8 @@ class TestFeedPostProcessedExports:
             return written_count
 
         def close(self):
-            self.file.close()
+            # Plugins must leave the file they receive open.
+            pass
 
     def get_gzip_compressed(
         self,
@@ -67,6 +68,20 @@ class TestFeedPostProcessedExports:
         assert manager.tell() == 0
         manager.write(b"foo")
         assert manager.tell() == file.tell() == 3
+
+    def test_chained_compression(self) -> None:
+        file = BytesIO()
+        manager = PostProcessingManager(
+            [
+                "scrapy.extensions.postprocessing.GzipPlugin",
+                "scrapy.extensions.postprocessing.Bz2Plugin",
+            ],
+            file,
+            {},
+        )
+        manager.write(self.expected)
+        manager.close()
+        assert gzip.decompress(bz2.decompress(file.getvalue())) == self.expected
 
     @coroutine_test
     async def test_gzip_plugin(self, mockserver: MockServer, tmp_path: Path) -> None:
