@@ -43,6 +43,7 @@ from scrapy.pipelines.media import (
     FileInfoOrError,
     MediaPipeline,
     _MediaRequestFiltered,
+    _MediaToDownloadResult,
 )
 from scrapy.utils._datatypes import CaseInsensitiveDict
 from scrapy.utils._ftp import ftp_store_file
@@ -784,7 +785,7 @@ class FilesPipeline(MediaPipeline):
 
     def media_to_download(
         self, request: Request, info: MediaPipeline.SpiderInfo, *, item: Any = None
-    ) -> Deferred[FileInfo | None] | None:
+    ) -> _MediaToDownloadResult:
         path = self.file_path(request, info=info, item=item)
         dfd: Deferred[StatInfo] = _maybeDeferred_coro(
             self.store.stat_file, False, path, info

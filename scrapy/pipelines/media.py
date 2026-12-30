@@ -6,6 +6,7 @@ import logging
 import warnings
 from abc import ABC, abstractmethod
 from collections import OrderedDict, defaultdict
+from collections.abc import Awaitable
 from traceback import clear_frames
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeAlias, TypedDict, cast
 
@@ -29,7 +30,7 @@ from scrapy.utils.misc import arg_to_iter
 from scrapy.utils.python import global_object_name
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Container
+    from collections.abc import Callable, Container
 
     from scrapy import Spider
     from scrapy.crawler import Crawler
@@ -48,6 +49,8 @@ class FileInfo(TypedDict):
 FileInfoOrError: TypeAlias = (
     tuple[Literal[True], FileInfo] | tuple[Literal[False], Failure]
 )
+
+_MediaToDownloadResult: TypeAlias = Awaitable[FileInfo | None] | None
 
 logger = logging.getLogger(__name__)
 
@@ -296,7 +299,7 @@ class MediaPipeline(ABC):
     @abstractmethod
     def media_to_download(
         self, request: Request, info: SpiderInfo, *, item: Any = None
-    ) -> Deferred[FileInfo | None] | None:
+    ) -> _MediaToDownloadResult:
         """Check request before starting download"""
         raise NotImplementedError
 

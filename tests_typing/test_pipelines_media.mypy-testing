@@ -1,0 +1,25 @@
+from typing import Any
+
+import pytest
+
+from scrapy.http import Request
+from scrapy.pipelines.files import FilesPipeline
+from scrapy.pipelines.media import FileInfo, MediaPipeline
+
+
+@pytest.mark.mypy_testing
+def test_async_media_to_download() -> None:
+    class AsyncFilesPipeline(FilesPipeline):
+        async def media_to_download(
+            self, request: Request, info: MediaPipeline.SpiderInfo, *, item: Any = None
+        ) -> FileInfo | None:
+            return None
+
+
+@pytest.mark.mypy_testing
+def test_async_media_to_download_invalid_result() -> None:
+    class InvalidPipeline(MediaPipeline):
+        async def media_to_download(  # E: [override]
+            self, request: Request, info: MediaPipeline.SpiderInfo, *, item: Any = None
+        ) -> int:
+            return 1
