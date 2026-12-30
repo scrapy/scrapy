@@ -377,9 +377,9 @@ class CsvItemExporter(BaseItemExporter):
 
     def _build_row(self, values: Iterable[Any]) -> Iterable[Any]:
         for s in values:
-            try:
-                yield to_unicode(s, self.encoding)
-            except TypeError:
+            if isinstance(s, bytes):
+                yield s.decode(self.stream.encoding, self.stream.errors or "strict")
+            else:
                 yield s
 
     def _write_headers_and_set_fields_to_export(self, item: Any) -> None:

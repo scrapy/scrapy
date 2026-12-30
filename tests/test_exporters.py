@@ -422,6 +422,20 @@ class TestCsvItemExporter(TestBaseItemExporter):
                 encoding="windows-1251",
             )
 
+    def test_decode_errors_default(self) -> None:
+        with pytest.raises(UnicodeDecodeError):
+            self.assertExportResult(item={"text": b"caf\xe9"})
+
+    @pytest.mark.parametrize(
+        ("errors", "expected"), [("replace", "caf\ufffd"), ("ignore", "caf")]
+    )
+    def test_decode_errors(self, errors: str, expected: str) -> None:
+        self.assertExportResult(
+            item={"text": b"caf\xe9"},
+            errors=errors,
+            expected=f"text\r\n{expected}\r\n",
+        )
+
     def test_errors_xmlcharrefreplace(self):
         self.assertExportResult(
             item={"text": "W\u0275\u200brd"},
