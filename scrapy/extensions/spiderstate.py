@@ -40,9 +40,12 @@ class SpiderState:
             spider.state = {}
 
     def _persist_state(self, spider: Spider) -> None:
+        assert hasattr(spider, "state")
+        # Serialize before opening the file so that a pickling failure
+        # does not truncate the previously persisted state.
+        data = pickle.dumps(spider.state, protocol=4)
         with Path(self.statefn).open("wb") as f:
-            assert hasattr(spider, "state")
-            pickle.dump(spider.state, f, protocol=4)
+            f.write(data)
 
     async def _spider_opened(self, spider: Spider) -> None:
         self._load_state(spider)
