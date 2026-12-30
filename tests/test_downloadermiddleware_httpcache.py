@@ -779,6 +779,33 @@ class RFC2616PolicyTestMixin(PolicyTestMixin):
             assert "cached" in res2.flags
             assert res2.headers["Date"] == self.today.encode()
 
+    @pytest.mark.parametrize(
+        ("cached_warnings", "expected_warning"),
+        [
+            (["", "   ", "110 - old", "214 - keep"], b"214 - keep"),
+            (["", "   "], None),
+        ],
+    )
+    @coroutine_test
+    async def test_freshen_response_ignores_blank_warning_headers(
+        self, cached_warnings: list[str], expected_warning: bytes | None
+    ) -> None:
+        headers = {
+            "Date": self.yesterday,
+            "Cache-Control": "max-age=60",
+            "Last-Modified": self.yesterday,
+            "Warning": cached_warnings,
+        }
+        with self._middleware() as mw:
+            req0 = Request("http://example.com")
+            res0 = Response(req0.url, headers=headers)
+            await self._process_requestresponse(mw, req0, res0)
+
+            assert await mw.process_request(req0) is None
+            res304 = Response(req0.url, status=304, headers={"Date": self.today})
+            res1 = mw.process_response(req0, res304)
+            assert res1.headers.get("Warning") == expected_warning
+
     @coroutine_test
     async def test_response_dated_in_the_future(self):
         # A Date header ahead of the local clock must not make the cached

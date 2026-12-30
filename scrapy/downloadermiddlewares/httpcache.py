@@ -239,7 +239,7 @@ class HttpCacheMiddleware:
         warnings = [
             warning
             for warning in cachedresponse.headers.getlist(b"Warning")
-            if warning.split(None, 1)[0].startswith(b"2")
+            if warning.lstrip().startswith(b"2")
         ]
         cachedresponse.headers.update(response.headers)
         if warnings:
