@@ -63,7 +63,16 @@ class JsonRequest(Request):
                 "Both body and data passed. data will be ignored", stacklevel=2
             )
         elif not body_passed and data_passed:
-            kwargs["body"] = self._dumps(data)
+            if "dumps_kwargs" in kwargs:
+                dumps_kwargs = (
+                    copy.deepcopy(kwargs["dumps_kwargs"])
+                    if kwargs["dumps_kwargs"] is not None
+                    else {}
+                )
+                dumps_kwargs.setdefault("sort_keys", True)
+            else:
+                dumps_kwargs = self._dumps_kwargs
+            kwargs["body"] = json.dumps(data, **dumps_kwargs)
 
         return super().replace(*args, cls=cls, **kwargs)
 
