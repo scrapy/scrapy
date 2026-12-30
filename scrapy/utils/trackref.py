@@ -68,23 +68,21 @@ def print_live_refs(
     print(format_live_refs(ignore))
 
 
+def _iter_refs(class_name: str) -> Iterable[tuple[object, float]]:
+    for cls, wdict in live_refs.items():
+        if cls.__name__ == class_name:
+            yield from wdict.items()
+
+
 def get_oldest(class_name: str) -> Any:
     """Return the oldest object alive with the given class name, or ``None`` if
     none is found. Use :func:`print_live_refs` first to get a list of all
     tracked live objects per class name."""
-    for cls, wdict in live_refs.items():
-        if cls.__name__ == class_name:
-            if not wdict:
-                break
-            return min(wdict.items(), key=itemgetter(1))[0]
-    return None
+    return min(_iter_refs(class_name), key=itemgetter(1), default=(None, 0))[0]
 
 
 def iter_all(class_name: str) -> Iterable[Any]:
     """Return an iterator over all objects alive with the given class name. Use
     :func:`print_live_refs` first to get a list of all tracked live objects per
     class name."""
-    for cls, wdict in live_refs.items():
-        if cls.__name__ == class_name:
-            return wdict.keys()
-    return ()
+    return (obj for obj, _ in _iter_refs(class_name))

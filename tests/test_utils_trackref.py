@@ -90,6 +90,24 @@ def test_iter_all():
     assert list(trackref.iter_all("XXX")) == []
 
 
+def test_iter_all_same_class_name() -> None:
+    first = Foo()
+    second = type("Foo", (trackref.object_ref,), {})()
+    assert set(trackref.iter_all("Foo")) == {first, second}
+
+
+def test_get_oldest_same_class_name() -> None:
+    first = Foo()
+    second = type("Foo", (trackref.object_ref,), {})()
+    third = Foo()
+    del first
+    gc.collect()
+    assert trackref.get_oldest("Foo") is second
+    del third
+    gc.collect()
+    assert trackref.get_oldest("Foo") is second
+
+
 def test_run_time_classes() -> None:
     for _ in range(10):
         base = type("Baz", (trackref.object_ref,), {})
