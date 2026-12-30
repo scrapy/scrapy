@@ -95,6 +95,24 @@ class TestHttpProxyMiddleware:
         assert req.meta["proxy"] == "https://proxy:3128"
         assert req.headers.get("Proxy-Authorization") == b"Basic dXNlcm5hbWU6"
 
+    @pytest.mark.parametrize(
+        ("proxy_url", "expected_auth"),
+        [
+            ("https://user@proxy.example:3128", b"Basic dXNlcjo="),
+            ("https://:pass@proxy.example:3128", b"Basic OnBhc3M="),
+            ("https://@proxy.example:3128", None),
+            ("https://:@proxy.example:3128", None),
+        ],
+    )
+    def test_proxy_auth_missing_user_or_password(
+        self, proxy_url: str, expected_auth: bytes | None
+    ) -> None:
+        mw = HttpProxyMiddleware()
+        req = Request("http://example.com", meta={"proxy": proxy_url})
+        assert mw.process_request(req) is None
+        assert req.meta["proxy"] == "https://proxy.example:3128"
+        assert req.headers.get("Proxy-Authorization") == expected_auth
+
     def test_proxy_auth_encoding(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # utf-8 encoding
         monkeypatch.setenv("http_proxy", "https://m\u00e1n:pass@proxy:3128")
