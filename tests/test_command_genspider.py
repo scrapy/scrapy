@@ -179,6 +179,9 @@ class TestGenspiderCommand(TestProjectBase):
         [
             ("test.com", "test.com"),
             ("https://test.com", "test.com"),
+            ("//test.com", "test.com"),
+            ("localhost:8080", "localhost:8080"),
+            ("test.com:8080", "test.com:8080"),
         ],
     )
     def test_url(self, url: str, domain: str, proj_path: Path) -> None:
