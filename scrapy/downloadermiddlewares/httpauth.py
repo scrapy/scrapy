@@ -32,12 +32,13 @@ _DEFAULT_PORTS = {
 def _origin(request: Request) -> str:
     parsed_url = urlparse_cached(request)
     scheme = parsed_url.scheme
-    netloc = (
-        parsed_url.netloc
-        if parsed_url.port != _DEFAULT_PORTS[scheme]
-        else parsed_url.hostname
-    )
-    return f"{scheme}://{netloc}"
+    hostname = parsed_url.hostname or ""
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
+    port = parsed_url.port
+    if port is None or port == _DEFAULT_PORTS[scheme]:
+        return f"{scheme}://{hostname}"
+    return f"{scheme}://{hostname}:{port}"
 
 
 def _setdefault_auth_origin(request: Request) -> str:

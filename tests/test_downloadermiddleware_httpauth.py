@@ -269,6 +269,13 @@ def test_main(config: dict[str, Any], expected: bytes | type[Exception] | None) 
         ({"http_user": "a"}, "http://example.com:443/a", "http://example.com:443"),
         ({"http_user": "a"}, "https://example.com:1234/a", "https://example.com:1234"),
         ({"http_user": "a"}, "http://example.com:1234/a", "http://example.com:1234"),
+        (
+            {"http_user": "a"},
+            "http://user:pass@example.com:1234/a",
+            "http://example.com:1234",
+        ),
+        ({"http_user": "a"}, "http://[::1]:80/a", "http://[::1]"),
+        ({"http_user": "a"}, "http://[::1]:1234/a", "http://[::1]:1234"),
         # No origin is tracked when the allowed domain is explicit.
         (
             {"http_user": "a", "http_auth_domain": "example.com"},
