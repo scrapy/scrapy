@@ -122,6 +122,53 @@ class TestCurlToRequestKwargs:
         }
         self._test_command(curl_command, expected_result)
 
+    def test_get_cookie_value_with_space(self):
+        curl_command = 'curl "http://example.org/" -b "city=New York; lang=en"'
+        expected_result = {
+            "method": "GET",
+            "url": "http://example.org/",
+            "cookies": {"city": "New York", "lang": "en"},
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_get_cookie_value_with_quotes(self):
+        curl_command = (
+            """curl "http://example.org/" -b 'prefs={"theme":"dark"}; lang=en'"""
+        )
+        expected_result = {
+            "method": "GET",
+            "url": "http://example.org/",
+            "cookies": {"prefs": '{"theme":"dark"}', "lang": "en"},
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_get_cookie_value_with_equals_sign(self):
+        curl_command = 'curl "http://example.org/" -b "token=a=b=c; lang=en"'
+        expected_result = {
+            "method": "GET",
+            "url": "http://example.org/",
+            "cookies": {"token": "a=b=c", "lang": "en"},
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_get_cookie_with_empty_value(self):
+        curl_command = 'curl "http://example.org/" -b "a=; b=2"'
+        expected_result = {
+            "method": "GET",
+            "url": "http://example.org/",
+            "cookies": {"a": "", "b": "2"},
+        }
+        self._test_command(curl_command, expected_result)
+
+    def test_get_cookie_header_value_with_space(self):
+        curl_command = 'curl "http://example.org/" -H "Cookie: city=New York; lang=en"'
+        expected_result = {
+            "method": "GET",
+            "url": "http://example.org/",
+            "cookies": {"city": "New York", "lang": "en"},
+        }
+        self._test_command(curl_command, expected_result)
+
     def test_get_complex(self):
         curl_command = (
             "curl 'http://httpbin.org/get' -H 'Accept-Encoding: gzip, deflate'"

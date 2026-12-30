@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import re
 import warnings
-from http.cookies import SimpleCookie
 from shlex import quote, split
 from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlparse
@@ -59,6 +58,28 @@ for argument in safe_to_ignore_arguments:
     curl_parser.add_argument(*argument, action="store_true")
 
 
+def _parse_cookie_string(value: str) -> dict[str, str]:
+    """Split a curl cookie string into name/value pairs.
+
+    ``http.cookies.SimpleCookie`` drops every pair it cannot parse, which
+    silently loses cookies that curl sends as they are: a value holding a
+    space, a quote or a JSON blob. Split on ``;`` instead, and keep the value
+    as curl would send it.
+    """
+    cookies: dict[str, str] = {}
+    for pair in value.split(";"):
+        name, separator, val = pair.partition("=")
+        name = name.strip()
+        # A "$Name" pair is a cookie attribute, not a cookie.
+        if not separator or not name or name.startswith("$"):
+            continue
+        val = val.strip()
+        if len(val) > 1 and val[0] == val[-1] == '"':
+            val = val[1:-1]
+        cookies[name] = val
+    return cookies
+
+
 def _parse_headers_and_cookies(
     parsed_args: argparse.Namespace,
 ) -> tuple[list[tuple[str, str | bytes | None]], dict[str, str]]:
@@ -75,8 +96,7 @@ def _parse_headers_and_cookies(
             continue
         name = name.strip()
         if name.title() == "Cookie":
-            for name, morsel in SimpleCookie(val or "").items():
-                cookies[name] = morsel.value
+            cookies.update(_parse_cookie_string(val or ""))
         else:
             headers.append((name, val))
 
@@ -85,8 +105,7 @@ def _parse_headers_and_cookies(
         # Scrapy will only support key-value pairs.
         if "=" not in cookie_param:
             continue
-        for name, morsel in SimpleCookie(cookie_param).items():
-            cookies[name] = morsel.value
+        cookies.update(_parse_cookie_string(cookie_param))
 
     if parsed_args.auth:
         user, _, password = parsed_args.auth.partition(":")
