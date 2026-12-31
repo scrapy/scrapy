@@ -122,6 +122,7 @@ pattern = "^(?P<version>.+)$"
 
 [tool.mypy]
 strict = true
+platform = "linux"
 untyped_calls_exclude = [
     "keyring",
     "twisted",
@@ -163,6 +164,7 @@ module = [
     "pytest_twisted",
     "robotexclusionrulesparser",
     "siosocks.*",
+    "uvloop",
     "zope.interface.*",
 ]
 ignore_missing_imports = true
