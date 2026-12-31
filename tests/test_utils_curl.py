@@ -122,6 +122,31 @@ class TestCurlToRequestKwargs:
         }
         self._test_command(curl_command, expected_result)
 
+    @pytest.mark.parametrize(
+        ("curl_command", "expected_cookies"),
+        [
+            (
+                """curl 'https://example.com/' -b 'sid=abc; prefs={"theme":"dark"}; lang=en'""",
+                {"sid": "abc", "prefs": '{"theme":"dark"}', "lang": "en"},
+            ),
+            (
+                "curl 'https://example.com/' -b 'sid=abc; city=New York; lang=en'",
+                {"sid": "abc", "city": "New York", "lang": "en"},
+            ),
+            (
+                """curl 'https://example.com/' -H 'Cookie: sid=abc; prefs={"theme":"dark"}; =ignored; empty=; token=a=b; ; lang=en'""",
+                {"sid": "abc", "prefs": '{"theme":"dark"}', "empty": "", "token": "a=b", "lang": "en"},
+            ),
+        ],
+    )
+    def test_get_cookie_special_values(self, curl_command, expected_cookies):
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.com/",
+            "cookies": expected_cookies,
+        }
+        self._test_command(curl_command, expected_result)
+
     def test_get_complex(self):
         curl_command = (
             "curl 'http://httpbin.org/get' -H 'Accept-Encoding: gzip, deflate'"
