@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import re
 import warnings
+from http.cookies import CookieError
 from http.cookies import SimpleCookie
 from shlex import quote, split
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -46,6 +47,27 @@ curl_parser.add_argument("-d", "--data", "--data-raw", dest="data", action=DataA
 curl_parser.add_argument("-u", "--user", dest="auth")
 
 
+def _parse_cookie_pairs(cookie_header: str) -> dict[str, str]:
+    """Parse curl cookie pairs without discarding values rejected by SimpleCookie."""
+    cookies: dict[str, str] = {}
+    for pair in cookie_header.split(";"):
+        name, separator, value = pair.strip().partition("=")
+        name = name.strip()
+        if not separator or not name:
+            continue
+
+        # Keep SimpleCookie's normal handling of valid quoted values, while
+        # preserving raw values (including spaces and JSON quotes) on failure.
+        parsed = SimpleCookie()
+        try:
+            parsed.load(pair)
+        except CookieError:
+            pass
+        morsel = parsed.get(name)
+        cookies[name] = morsel.value if morsel is not None else value.strip()
+    return cookies
+
+
 safe_to_ignore_arguments = [
     ["--compressed"],
     # `--compressed` argument is not safe to ignore, but it's included here
@@ -75,8 +97,7 @@ def _parse_headers_and_cookies(
             continue
         name = name.strip()
         if name.title() == "Cookie":
-            for name, morsel in SimpleCookie(val or "").items():
-                cookies[name] = morsel.value
+            cookies.update(_parse_cookie_pairs(val or ""))
         else:
             headers.append((name, val))
 
@@ -85,8 +106,7 @@ def _parse_headers_and_cookies(
         # Scrapy will only support key-value pairs.
         if "=" not in cookie_param:
             continue
-        for name, morsel in SimpleCookie(cookie_param).items():
-            cookies[name] = morsel.value
+        cookies.update(_parse_cookie_pairs(cookie_param))
 
     if parsed_args.auth:
         user, _, password = parsed_args.auth.partition(":")

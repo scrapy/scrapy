@@ -111,6 +111,29 @@ class TestCurlToRequestKwargs:
         }
         self._test_command(curl_command, expected_result)
 
+    @pytest.mark.parametrize(
+        "cookie_option",
+        [
+            "-b 'sid=abc; prefs={\"theme\":\"dark\"}; lang=en'",
+            "-H 'Cookie: sid=abc; prefs={\"theme\":\"dark\"}; lang=en'",
+            "-b 'sid=abc; city=New York; lang=en'",
+        ],
+    )
+    def test_get_cookie_with_quotes_or_spaces(self, cookie_option):
+        curl_command = f"curl 'https://example.com/' {cookie_option}"
+        expected_result = {
+            "method": "GET",
+            "url": "https://example.com/",
+            "cookies": {
+                "sid": "abc",
+                "prefs": '{"theme":"dark"}',
+                "lang": "en",
+            }
+            if "prefs=" in cookie_option
+            else {"sid": "abc", "city": "New York", "lang": "en"},
+        }
+        self._test_command(curl_command, expected_result)
+
     def test_get_cookie_file_option(self):
         # curl reads cookies from a file when the value is not a key-value
         # pair; Scrapy ignores it.
