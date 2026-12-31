@@ -386,6 +386,22 @@ class TestLxmlLinkExtractor:
             Link(url="http://example.org/other/page.html", text="Text")
         ]
 
+    def test_process_value_relative_with_base_url(self):
+        html = b"""<html><head><base href="http://example.com/products/category/"/></head>
+<body><a href="javascript:goToPage('../other/page.html')">Text</a></body></html>"""
+        response = HtmlResponse(
+            "http://example.com/somepage/index.html", body=html, encoding="utf-8"
+        )
+
+        def process_value(value):
+            m = re.search(r"javascript:goToPage\('(.*?)'", value)
+            return m.group(1) if m else None
+
+        lx = LxmlLinkExtractor(process_value=process_value)
+        assert lx.extract_links(response) == [
+            Link(url="http://example.com/products/other/page.html", text="Text")
+        ]
+
     def test_base_url_with_restrict_xpaths(self):
         html = b"""<html><head><title>Page title</title><base href="http://otherdomain.com/base/" /></head>
         <body><p><a href="item/12.html">Item 12</a></p>

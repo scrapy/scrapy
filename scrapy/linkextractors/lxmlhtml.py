@@ -128,7 +128,6 @@ class LxmlParserLinkExtractor:
     def _extract_links(
         self,
         selector: Selector,
-        response_url: str,
         response_encoding: str,
         base_url: str,
     ) -> list[Link]:
@@ -153,7 +152,7 @@ class LxmlParserLinkExtractor:
                 continue
 
             # to fix relative links after process_value
-            url = urljoin(response_url, url)
+            url = urljoin(base_url, url)
             link = Link(
                 url,
                 _collect_string_content(el) or "",
@@ -164,9 +163,7 @@ class LxmlParserLinkExtractor:
 
     def extract_links(self, response: TextResponse) -> list[Link]:
         base_url = response.base_url
-        return self._extract_links(
-            response.selector, response.url, response.encoding, base_url
-        )
+        return self._extract_links(response.selector, response.encoding, base_url)
 
     def _process_links(self, links: list[Link]) -> list[Link]:
         """Normalize and filter extracted links
@@ -451,7 +448,7 @@ class LxmlLinkExtractor:
         )
         all_links = []
         for doc in docs:
-            links = self._extract_links(doc, response.url, response.encoding, base_url)
+            links = self._extract_links(doc, response.encoding, base_url)
             all_links.extend(self._process_links(links, schemes))
         if self.link_extractor.unique and len(docs) > 1:
             return unique_list(all_links, key=self.link_extractor.link_key)
