@@ -328,6 +328,22 @@ class TestStripUrl:
                 "ftp://user:21@www.example.com:21/file.txt",
                 "ftp://user:21@www.example.com/file.txt",
             ),
+            (
+                "http://www.example.com:080/index.html",
+                "http://www.example.com/index.html",
+            ),
+            (
+                "https://www.example.com:0443/index.html",
+                "https://www.example.com/index.html",
+            ),
+            (
+                "ftp://www.example.com:021/file.txt",
+                "ftp://www.example.com/file.txt",
+            ),
+            (
+                "http://[::1]:080/index.html",
+                "http://[::1]/index.html",
+            ),
         ],
     )
     def test_default_ports(self, url: str, expected: str) -> None:
