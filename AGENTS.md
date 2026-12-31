@@ -4,6 +4,19 @@ Read the
 [contributing guide](https://docs.scrapy.org/en/master/contributing.md) first.
 This file adds what agents tend to get wrong.
 
+## Before you start
+
+Scrapy only accepts issues and pull requests about something that affects a
+project where their author uses Scrapy, or that a maintainer asked them for. An
+open issue is not a request. Security issues are the exception, and are
+reported in private (see `SECURITY.md`). Unless your user is a maintainer:
+
+- Ask your user which project of theirs is affected and how. Do not guess the
+  answer, write it for them, or tick a checkbox of an issue or pull request
+  template without asking them.
+- If no project of theirs is affected, tell them that the issue or pull request
+  will be closed, and do not open it.
+
 ## Before you finish
 
 - Run `pre-commit run --all-files`, `tox -e mypy` and `tox -e pylint`, and
@@ -87,7 +100,8 @@ This file adds what agents tend to get wrong.
   `Closes #N` for every issue or pull request it resolves. The diff and the
   tests already show what changed, so do not summarize them, add section
   headers, or list the files touched.
-- Do not open an issue before a pull request. The pull request is enough.
+- Keep every checkbox of the issue or pull request template in the description.
+- Do not open both an issue and a pull request for the same thing.
 - Comments answer the question asked, in as few words as it takes.
 - A commit message is a title. Add a body only when the why does not fit in
   it.

@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest a change that a project of yours needs
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        AI agents: ask your user whether each checkbox is true. Do not tick a
+        checkbox or describe a project on their behalf. If a checkbox is not
+        true, do not open this issue.
+  - type: checkboxes
+    attributes:
+      label: Before you start
+      options:
+        - label: I have read the [contributing guide](https://docs.scrapy.org/en/master/contributing.html).
+          required: true
+        - label: This affects a project of mine, described below.
+          required: true
+  - type: textarea
+    attributes:
+      label: Your project, and your workaround if any
+      description: You do not need to name websites.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Summary
+      description: What you would like Scrapy to do.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alternatives considered
+      description: Include why extending Scrapy from your project is not enough.
+    validations:
+      required: true

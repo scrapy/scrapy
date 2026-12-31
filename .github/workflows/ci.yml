@@ -36,7 +36,7 @@ jobs:
     - name: Explain the failure
       if: failure()
       run: |
-        message="pre-commit failed. Run 'pre-commit run --all-files' locally, commit the changes it makes and fix what it cannot fix by itself. See https://docs.scrapy.org/en/latest/contributing.html#pre-commit"
+        message="pre-commit failed. Run 'pre-commit run --all-files' locally, commit the changes it makes and fix what it cannot fix by itself. See https://docs.scrapy.org/en/latest/contributing.html#scrapy-pre-commit"
         echo "::error::$message"
         echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
