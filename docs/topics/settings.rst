@@ -2736,6 +2736,9 @@ Number of seconds that uploads to a remote :ref:`feed storage backend
 <topics-feed-storage-backends>` or :ref:`media pipeline storage backend
 <topics-media-pipeline>` wait for a response before giving up.
 
+Media pipelines that store files in FTP also use it when they check whether a
+file is already stored.
+
 Raise it if large uploads fail over a slow connection.
 
 If ``None``, each backend keeps the default of the library it uses:

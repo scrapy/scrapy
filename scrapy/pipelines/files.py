@@ -532,7 +532,10 @@ class FTPFilesStore:
     def _stat_file(self, path: str) -> StatInfo:
         try:
             with FTP() as ftp:
-                ftp.connect(self.host, self.port)
+                if self.UPLOAD_TIMEOUT is None:
+                    ftp.connect(self.host, self.port)
+                else:
+                    ftp.connect(self.host, self.port, self.UPLOAD_TIMEOUT)
                 ftp.login(self.username, self.password)
                 if self.USE_ACTIVE_MODE:
                     ftp.set_pasv(False)

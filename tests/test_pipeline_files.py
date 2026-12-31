@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import random
 import re
+import socket
 import time
 import warnings
 from abc import ABC, abstractmethod
@@ -1790,6 +1791,22 @@ class TestFTPFileStore:
         stat = yield store.stat_file("full/filename", info=DUMMY_SPIDER_INFO)
 
         assert stat["last_modified"] == expected
+
+    @pytest.mark.timeout(30)
+    @inline_callbacks_test
+    def test_stat_timeout(self):
+        # The server accepts connections, but never sends the FTP greeting.
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+            crawler = get_crawler(
+                settings_dict={
+                    "FILES_STORE": f"ftp://127.0.0.1:{port}/",
+                    "UPLOAD_TIMEOUT": 0.1,
+                }
+            )
+            store = build_from_crawler(FilesPipeline, crawler).store
+            stat = yield store.stat_file("full/filename", info=DUMMY_SPIDER_INFO)
+        assert stat == {}
 
     @inline_callbacks_test
     def test_persist_active_mode(self):
