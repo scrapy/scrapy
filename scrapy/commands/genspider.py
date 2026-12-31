@@ -39,9 +39,12 @@ def extract_domain(url: str) -> str:
 def verify_url_scheme(url: str) -> str:
     """Check url for scheme and insert https if none found."""
     parsed = urlparse(url)
-    if parsed.scheme == "" and parsed.netloc == "":
-        parsed = urlparse("//" + url)._replace(scheme="https")
-    return parsed.geturl()
+    parsed_url = parsed.geturl()
+    if parsed.scheme and parsed_url.startswith(f"{parsed.scheme}://"):
+        return parsed_url
+    if parsed.netloc == "":
+        parsed = urlparse("//" + url)
+    return parsed._replace(scheme="https").geturl()
 
 
 class Command(ScrapyCommand):
