@@ -1533,6 +1533,43 @@ class TestS3FilesStoreAsync:
         # close() is a no-op if there is no open client.
         await store.close()
 
+    @coroutine_test
+    async def test_close_waits_for_inflight_client_creation(self):
+        import asyncio
+        from unittest.mock import MagicMock, patch
+
+        store = S3FilesStore("s3://mybucket/export.csv")
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        exited = False
+        fake_client = object()
+
+        class _SlowCM:
+            async def __aenter__(self):
+                entered.set()
+                await release.wait()
+                return fake_client
+
+            async def __aexit__(self, *args):
+                nonlocal exited
+                exited = True
+
+        fake_session = MagicMock()
+        fake_session.create_client.return_value = _SlowCM()
+
+        with patch("aiobotocore.session.get_session", return_value=fake_session):
+            get_task = asyncio.create_task(store._get_aio_client())
+            await entered.wait()
+            close_task = asyncio.create_task(store.close())
+            await asyncio.sleep(0)
+            release.set()
+            assert await get_task is fake_client
+            await close_task
+
+        assert exited is True
+        assert store._aio_client is None
+        assert store._aio_client_cm is None
+
 
 class TestGCSFilesStore:
     @staticmethod
