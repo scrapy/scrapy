@@ -179,6 +179,8 @@ class TestGenspiderCommand(TestProjectBase):
         [
             ("test.com", "test.com"),
             ("https://test.com", "test.com"),
+            ("localhost:8080", "localhost:8080"),
+            ("//test.com", "test.com"),
         ],
     )
     def test_url(self, url: str, domain: str, proj_path: Path) -> None:
@@ -199,6 +201,11 @@ class TestGenspiderCommand(TestProjectBase):
             ("http://test.com", "http://test.com", "basic"),
             ("http://test.com/other/path", "http://test.com/other/path", "basic"),
             ("test.com/other/path", "https://test.com/other/path", "basic"),
+            ("localhost:8080", "https://localhost:8080", "basic"),
+            ("example.com:8080/path", "https://example.com:8080/path", "basic"),
+            ("127.0.0.1:8080", "https://127.0.0.1:8080", "basic"),
+            ("//test.com", "https://test.com", "basic"),
+            ("//test.com/other/path", "https://test.com/other/path", "basic"),
             # crawl
             ("https://test.com", "https://test.com", "crawl"),
             ("http://test.com", "http://test.com", "crawl"),
