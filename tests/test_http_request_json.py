@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from decimal import Decimal
 from unittest import mock
 
 import pytest
@@ -186,3 +187,29 @@ class TestJsonRequest(TestRequestBase):
 
         with pytest.warns(UserWarning, match="data will be ignored"):
             r1.replace(data=data2, body=body2)
+
+    def test_replace_uses_replacement_dumps_kwargs(self):
+        """Test that replace serializes data with replacement dumps_kwargs."""
+        url = "http://www.example.com/"
+        data = {"value": Decimal("1.25")}
+        original = self.request_class(url=url, data={"value": 1})
+
+        replaced = original.replace(data=data, dumps_kwargs={"default": str})
+
+        assert replaced.body == b'{"value": "1.25"}'
+        assert replaced.dumps_kwargs == {"default": str, "sort_keys": True}
+        assert original.body == b'{"value": 1}'
+
+    def test_replace_dumps_kwargs_override_original(self):
+        """Test that replacement dumps_kwargs override the original options."""
+        url = "http://www.example.com/"
+        data = {"name": "caf\u00e9"}
+        original = self.request_class(
+            url=url, data=data, dumps_kwargs={"ensure_ascii": True}
+        )
+
+        replaced = original.replace(data=data, dumps_kwargs={"ensure_ascii": False})
+
+        expected = json.dumps(data, ensure_ascii=False, sort_keys=True).encode()
+        assert replaced.body == expected
+        assert original.body == json.dumps(data, ensure_ascii=True, sort_keys=True).encode()
