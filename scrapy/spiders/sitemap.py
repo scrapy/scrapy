@@ -12,7 +12,6 @@ from urllib.parse import urljoin
 from scrapy import signals
 from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.http import Request, Response, XmlResponse
-from scrapy.responsetypes import responsetypes
 from scrapy.spiders import Spider
 from scrapy.utils._compression import (
     _DecompressionMaxSizeExceeded,
@@ -21,6 +20,7 @@ from scrapy.utils._compression import (
 )
 from scrapy.utils._sitemap import Sitemap, sitemap_urls_from_robots
 from scrapy.utils.httpobj import urlparse_cached
+from scrapy.utils.response import get_response_class
 from scrapy.utils.url import _origin
 
 if TYPE_CHECKING:
@@ -378,8 +378,8 @@ class SitemapSpider(Spider):
         # into account as well.
         if (
             isinstance(response, XmlResponse)
-            or responsetypes.from_args(
-                headers=response.headers, url=response.url, body=response.body
+            or get_response_class(
+                http_headers=response.headers, url=response.url, body=response.body
             )
             is XmlResponse
         ):

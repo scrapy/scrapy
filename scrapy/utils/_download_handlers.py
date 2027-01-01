@@ -14,7 +14,6 @@ from twisted.python.failure import Failure
 from twisted.web.client import ResponseFailed
 from twisted.web.error import SchemeNotSupported
 
-from scrapy import responsetypes
 from scrapy.exceptions import (
     CannotResolveHostError,
     DownloadCancelledError,
@@ -27,6 +26,7 @@ from scrapy.exceptions import (
 )
 from scrapy.http import BodyFileResponse, Headers
 from scrapy.utils.log import logger
+from scrapy.utils.response import get_response_class
 
 if TYPE_CHECKING:
     import os
@@ -127,9 +127,7 @@ def make_response(
         assert not body
         response = BodyFileResponse(**kwargs, body_file=body_file)
     else:
-        respcls = responsetypes.responsetypes.from_args(
-            headers=headers, url=url, body=body
-        )
+        respcls = get_response_class(http_headers=headers, url=url, body=body)
         response = respcls(**kwargs, body=body)
     if stop_download:
         response.flags.append("download_stopped")

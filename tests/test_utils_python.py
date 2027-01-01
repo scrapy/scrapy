@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import functools
+import inspect
 import operator
 import sys
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import pytest
 
+from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.utils.defer import _aiter_errback
 from scrapy.utils.python import (
     _as_async_generator,
@@ -137,12 +139,13 @@ def test_memoizemethod_noargs():
     ],
 )
 def test_binaryistext(value: bytes, expected: bool) -> None:
-    assert binary_is_text(value) is expected
+    with pytest.warns(ScrapyDeprecationWarning):
+        assert binary_is_text(value) is expected
 
 
 def test_binaryistext_not_bytes() -> None:
-    with pytest.raises(TypeError, match="data must be bytes, got 'str'"):
-        binary_is_text("hello")  # type: ignore[arg-type]
+    with pytest.warns(ScrapyDeprecationWarning), pytest.raises(TypeError):
+        binary_is_text("not bytes")  # type: ignore[arg-type]
 
 
 def test_get_func_args():
@@ -191,11 +194,14 @@ def test_get_func_args():
     if sys.version_info >= (3, 13):
         assert get_func_args(operator.itemgetter(2), stripself=True) == ["obj"]
     else:
-        # The interpreter returns a wrong signature
-        assert get_func_args(operator.itemgetter(2), stripself=True) == [
-            "args",
-            "kwargs",
-        ]
+        try:
+            inspect.signature(operator.itemgetter(2))
+        except ValueError:
+            expected = []
+        else:
+            # The interpreter returns a wrong signature
+            expected = ["args", "kwargs"]
+        assert get_func_args(operator.itemgetter(2), stripself=True) == expected
 
     # inspect.signature() fails for these
     assert get_func_args(type) == []
