@@ -257,6 +257,70 @@ class TestImagesPipeline:
         assert path == "full/3fd165099d8e71b8a48b2683946e64dbfad8b52d.jpg"
         assert new_im.getpixel((0, 0)) == (255, 0, 0)
 
+    @pytest.mark.parametrize("mode", ["CMYK", "L"])
+    def test_get_images_converted_jpeg_is_stored_converted(self, mode):
+        _, buf = _create_image("JPEG", mode, (40, 20), 0)
+        url = "https://example.com/image.jpg"
+        resp = Response(url=url, body=buf.getvalue())
+
+        _, image, new_buf = next(
+            self.pipeline.get_images(
+                response=resp, request=Request(url=url), info=DUMMY_SPIDER_INFO
+            )
+        )
+
+        assert image.mode == "RGB"
+        stored = Image.open(io.BytesIO(new_buf.getvalue()))
+        assert stored.mode == "RGB"
+        assert stored.size == (40, 20)
+        assert new_buf.getvalue() != buf.getvalue()
+
+    def test_get_images_exif_rotated_jpeg_is_stored_rotated(self):
+        orig_im = Image.new("RGB", (40, 20), (0, 0, 0))
+        exif = orig_im.getexif()
+        exif[274] = 6
+        buf = io.BytesIO()
+        orig_im.save(buf, "JPEG", exif=exif)
+        url = "https://example.com/image.jpg"
+        resp = Response(url=url, body=buf.getvalue())
+
+        _, image, new_buf = next(
+            self.pipeline.get_images(
+                response=resp, request=Request(url=url), info=DUMMY_SPIDER_INFO
+            )
+        )
+
+        assert image.size == (20, 40)
+        stored = Image.open(io.BytesIO(new_buf.getvalue()))
+        assert stored.mode == "RGB"
+        assert stored.size == (20, 40)
+
+    def test_get_images_transposed_png_preserve_format(self):
+        pipeline = build_from_crawler(
+            ImagesPipeline,
+            get_crawler(
+                None, {"IMAGES_STORE": self.tempdir, "IMAGES_PRESERVE_FORMAT": True}
+            ),
+        )
+        orig_im = Image.new("RGB", (2, 2), (0, 0, 0))
+        orig_im.putpixel((1, 1), (255, 0, 0))
+        exif = orig_im.getexif()
+        exif[274] = 3
+        buf = io.BytesIO()
+        orig_im.save(buf, "PNG", exif=exif)
+        url = "https://example.com/image.png"
+        resp = Response(url=url, body=buf.getvalue())
+
+        _, _, new_buf = next(
+            pipeline.get_images(
+                response=resp, request=Request(url=url), info=DUMMY_SPIDER_INFO
+            )
+        )
+
+        stored = Image.open(io.BytesIO(new_buf.getvalue()))
+        assert stored.format == "PNG"
+        assert stored.getpixel((0, 0)) == (255, 0, 0)
+
     @coroutine_test
     async def test_image_downloaded(self) -> None:
         """The image and its thumbnails are stored, and the checksum of the
