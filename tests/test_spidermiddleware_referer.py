@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import pytest
 
 from scrapy.exceptions import NotConfigured, ScrapyDeprecationWarning
-from scrapy.http import Request, Response
+from scrapy.http import Headers, Request, Response
 from scrapy.settings import Settings
 from scrapy.spidermiddlewares.referer import (
     POLICY_NO_REFERRER,
@@ -954,6 +954,13 @@ class TestSettingsPolicyByName:
         with pytest.raises(RuntimeError):
             RefererMiddleware(settings)
 
+    def test_multiple_policy_tokens_trailing_empty(self):
+        mw = RefererMiddleware(Settings({"REFERRER_POLICY": f"{POLICY_NO_REFERRER}, "}))
+        assert mw.default_policy == NoReferrerPolicy
+
+        with pytest.raises(RuntimeError):
+            RefererMiddleware(Settings({"REFERRER_POLICY": "unknown-policy, "}))
+
 
 class TestPolicyMethodResponseParamRename:
     def setup_method(self):
@@ -1144,3 +1151,155 @@ def test_not_configured_when_disabled():
     crawler = get_crawler(settings_dict={"REFERER_ENABLED": False})
     with pytest.raises(NotConfigured):
         build_from_crawler(RefererMiddleware, crawler)
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected_policy", "warning_match"),
+    [
+        pytest.param(
+            Headers(
+                [
+                    ("Referrer-Policy", POLICY_NO_REFERRER),
+                    ("Referrer-Policy", "unknown-policy"),
+                ]
+            ),
+            NoReferrerPolicy,
+            None,
+            id="last-header-unknown",
+        ),
+        pytest.param(
+            Headers(
+                [
+                    ("referrer-policy", POLICY_NO_REFERRER),
+                    ("REFERRER-POLICY", POLICY_SAME_ORIGIN),
+                    ("Referrer-Policy", "unknown-policy"),
+                ]
+            ),
+            SameOriginPolicy,
+            None,
+            id="mixed-case-header-names",
+        ),
+        pytest.param(
+            Headers(
+                [
+                    ("Referrer-Policy", f"{POLICY_ORIGIN}, {POLICY_NO_REFERRER}"),
+                    ("Referrer-Policy", "unknown-1, unknown-2"),
+                ]
+            ),
+            NoReferrerPolicy,
+            None,
+            id="combined-with-comma-list",
+        ),
+        pytest.param(
+            Headers(
+                [
+                    ("Referrer-Policy", "unknown-1"),
+                    ("Referrer-Policy", "unknown-2"),
+                ]
+            ),
+            OriginWhenCrossOriginPolicy,
+            r"Could not load referrer policy 'unknown-1, unknown-2'",
+            id="all-headers-unknown",
+        ),
+        pytest.param(
+            Headers(
+                [
+                    ("Referrer-Policy", POLICY_NO_REFERRER),
+                    ("Referrer-Policy", ""),
+                ]
+            ),
+            NoReferrerPolicy,
+            None,
+            id="last-header-empty",
+        ),
+        pytest.param(
+            Headers([("Referrer-Policy", f"{POLICY_NO_REFERRER}, ")]),
+            NoReferrerPolicy,
+            None,
+            id="single-header-trailing-comma",
+        ),
+        pytest.param(
+            Headers([("Referrer-Policy", ""), ("Referrer-Policy", "")]),
+            NoReferrerWhenDowngradePolicy,
+            None,
+            id="all-headers-empty",
+        ),
+        pytest.param(
+            Headers([("Referrer-Policy", "unknown-policy, ")]),
+            OriginWhenCrossOriginPolicy,
+            r"Could not load referrer policy 'unknown-policy, '",
+            id="unknown-then-empty",
+        ),
+        pytest.param(
+            Headers(
+                [
+                    ("Referrer-Policy", POLICY_NO_REFERRER),
+                    (
+                        "Referrer-Policy",
+                        "scrapy.spidermiddlewares.referer.UnsafeUrlPolicy",
+                    ),
+                ]
+            ),
+            NoReferrerPolicy,
+            None,
+            id="last-header-import-path",
+        ),
+        pytest.param(
+            Headers(
+                [
+                    (b"Referrer-Policy", b"no-referrer"),
+                    (b"Referrer-Policy", b"\xe9"),
+                ]
+            ),
+            NoReferrerPolicy,
+            None,
+            id="last-header-non-ascii-latin1",
+        ),
+        pytest.param(
+            Headers({"Referrer-Policy": None}),
+            OriginWhenCrossOriginPolicy,
+            None,
+            id="header-set-to-none",
+        ),
+    ],
+)
+def test_multiple_referrer_policy_headers(
+    headers: Headers,
+    expected_policy: type[ReferrerPolicy],
+    warning_match: str | None,
+) -> None:
+    mw = RefererMiddleware(Settings({"REFERRER_POLICY": "origin-when-cross-origin"}))
+    response = Response("https://example.com/page.html", headers=headers)
+    request = Request("https://scrapy.org/")
+    if warning_match is not None:
+        with pytest.warns(RuntimeWarning, match=warning_match):
+            policy = mw.policy(response, request)
+    else:
+        policy = mw.policy(response, request)
+    assert isinstance(policy, expected_policy)
+
+
+def test_multiple_referrer_policy_headers_suppresses_referer() -> None:
+    mw = RefererMiddleware(Settings())
+    response = Response(
+        "https://example.com/page.html",
+        headers=Headers(
+            [
+                ("Referrer-Policy", POLICY_NO_REFERRER),
+                ("Referrer-Policy", "unknown-policy"),
+            ]
+        ),
+    )
+    request = Request("https://scrapy.org/")
+    out = list(mw.process_spider_output(response, [request]))
+    assert b"Referer" not in out[0].headers
+
+
+def test_meta_policy_trailing_empty_token() -> None:
+    mw = RefererMiddleware(Settings({"REFERRER_POLICY": "origin-when-cross-origin"}))
+    response = Response("https://example.com/page.html")
+    request = Request(
+        "https://scrapy.org/",
+        meta={"referrer_policy": f"{POLICY_NO_REFERRER}, "},
+    )
+    assert isinstance(mw.policy(response, request), NoReferrerPolicy)
