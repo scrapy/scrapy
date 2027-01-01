@@ -91,9 +91,6 @@ class TestHttpBase(ABC):
     # whether the handler can return the body received so far, instead of
     # erroring out, when a request times out mid-response
     handler_supports_partial_response_on_timeout: bool = False
-    # whether the handler sends a request Content-Length header as is, instead
-    # of building its own (https://github.com/scrapy/scrapy/issues/4919)
-    handler_supports_custom_content_length: bool = True
     # whether the handler can request hostnames that the idna package rejects
     # (see IDNA_REJECTED_HOSTNAMES)
     handler_supports_idna_rejected_hostnames: bool = True
@@ -110,14 +107,11 @@ class TestHttpBase(ABC):
     #         follow it;
     # "fail": the response cannot be downloaded at all.
     handler_bad_header_handling: BadHeaderHandling = "skip-bad"
-    # How the handler writes request header names over HTTP/1.1, compared to
-    # their spelling in Request.headers:
+    # How the handler spells response header names in Response.headers,
+    # compared to their spelling on the wire:
     # "as-is": unchanged;
     # "canonical": in the canonical form of Twisted's Headers, e.g. "X-Api-Key"
     #         for "x-API-key" and "DNT" for "dnt".
-    handler_request_header_name_case: HeaderNameCase = "as-is"
-    # How the handler spells response header names in Response.headers,
-    # compared to their spelling on the wire, with the same options as above.
     handler_response_header_name_case: HeaderNameCase = "as-is"
     # default headers added by the underlying library that cannot be suppressed
     always_present_req_headers: ClassVar[frozenset[str]] = frozenset()
@@ -430,11 +424,7 @@ class TestHttpBase(ABC):
             for name in server.request_header_names()
             if name.lower() in {b"x-api-key", b"dnt"}
         )
-        expected = {
-            "as-is": [b"dnt", b"x-API-key"],
-            "canonical": [b"DNT", b"X-Api-Key"],
-        }
-        assert sent == expected[self.handler_request_header_name_case]
+        assert sent == [b"dnt", b"x-API-key"]
 
     @coroutine_test
     async def test_response_header_name_case(self) -> None:
@@ -480,6 +470,59 @@ class TestHttpBase(ABC):
         } | self.always_present_req_headers
         extra_headers = received_headers - allowed_headers
         assert not extra_headers, body["headers"]
+
+    async def _sent_header_names(
+        self,
+        headers: list[tuple[str, str | None]],
+        settings_dict: dict[str, Any] | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> list[bytes]:
+        """Return the names of *headers* as the server received them, in the
+        order it received them."""
+        if self.is_secure:
+            pytest.skip("RawHttpServer only supports plain HTTP")
+        wanted = {name.lower().encode() for name, _ in headers}
+        with RawHttpServer() as server:
+            request = Request(server.url, headers=headers, meta=meta)
+            async with self.get_dh(settings_dict) as download_handler:
+                await download_handler.download_request(request)
+        return [
+            name for name in server.request_header_names() if name.lower() in wanted
+        ]
+
+    @coroutine_test
+    async def test_wire_header_order_setting(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["x-c", "X-D", "X-A", "X-C"]},
+        )
+        assert names == [b"X-C", b"X-A", b"X-B"]
+
+    @coroutine_test
+    async def test_wire_header_order_meta(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["X-C"]},
+            meta={"request_header_order": ["X-B"]},
+        )
+        assert names == [b"X-B", b"X-A", b"X-C"]
+
+    @coroutine_test
+    async def test_wire_header_order_meta_empty(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", "2"), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["X-C"]},
+            meta={"request_header_order": []},
+        )
+        assert names == [b"X-A", b"X-B", b"X-C"]
+
+    @coroutine_test
+    async def test_wire_header_order_none(self) -> None:
+        names = await self._sent_header_names(
+            [("X-A", "1"), ("X-B", None), ("X-C", "3")],
+            settings_dict={"REQUEST_HEADER_ORDER": ["X-B", "X-C"]},
+        )
+        assert names == [b"X-C", b"X-A"]
 
     @coroutine_test
     async def test_server_receives_correct_request_body(
@@ -812,11 +855,6 @@ class TestHttpBase(ABC):
         )
         async with self.get_dh() as download_handler:
             response = await download_handler.download_request(request)
-        if not self.handler_supports_custom_content_length:
-            # The server gets two Content-Length headers and rejects the
-            # request.
-            assert response.status == 400
-            return
         echo = json.loads(response.text)
         assert Headers(echo["headers"]).getlist("Content-Length") == [b"100"]
         assert echo["body"] == body.decode()
@@ -830,9 +868,6 @@ class TestHttpBase(ABC):
         )
         async with self.get_dh() as download_handler:
             response = await download_handler.download_request(request)
-        if not self.handler_supports_custom_content_length:
-            assert response.status == 400
-            return
         assert response.body == b"0"
 
     @coroutine_test
