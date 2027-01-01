@@ -991,8 +991,8 @@ To decide whether to follow a redirect based on its target URL, subclass
 
 
     class AllowedRedirectMiddleware(RedirectMiddleware):
-        def process_response(self, request, response, spider):
-            result = super().process_response(request, response, spider)
+        def process_response(self, request, response):
+            result = super().process_response(request, response)
             if isinstance(result, Request) and not re.search(r"/product/", result.url):
                 raise IgnoreRequest(f"Redirect target not allowed: {result.url}")
             return result

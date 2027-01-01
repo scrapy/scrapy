@@ -48,7 +48,7 @@ hence use coroutine syntax (e.g. ``await``, ``async for``, ``async with``):
 
     .. versionadded:: 2.13
 
--   :ref:`Signal handlers that support deferreds <signal-deferred>`.
+-   :ref:`Asynchronous signal handlers <signal-deferred>`.
 
 -   Methods of :ref:`download handlers <topics-download-handlers>`.
 
