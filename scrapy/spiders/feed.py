@@ -167,7 +167,10 @@ class XMLFeedSpider(Spider):
         return self.parse_nodes(response, nodes)
 
     def _iternodes(self, response: Response) -> Iterable[Selector]:
-        for node in xmliter_lxml(response, self.itertag):
+        prefix, _, local_name = self.itertag.partition(":")
+        namespace = dict(self.namespaces).get(prefix) if local_name else None
+        nodename = local_name if namespace else self.itertag
+        for node in xmliter_lxml(response, nodename, namespace, prefix):
             self._register_namespaces(node)
             yield node
 

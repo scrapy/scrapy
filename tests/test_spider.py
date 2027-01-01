@@ -105,6 +105,26 @@ class TestXMLFeedSpider(TestSpiderBase):
             },
         ]
 
+    @pytest.mark.parametrize("iterator", ["iternodes", "xml"])
+    @coroutine_test
+    async def test_namespaced_itertag(self, mockserver: MockServer, iterator: str):
+        class _Spider(RawFeedSpider, XMLFeedSpider):
+            itertag = "n:item"
+            namespaces = (("n", "urn:products"),)
+
+            def raw_body(self):
+                return """
+                <items xmlns="urn:products" xmlns:n="urn:other">
+                    <item><id>1</id></item>
+                    <n:item><id>2</id></n:item>
+                </items>"""
+
+            def parse_node(self, response, selector):
+                yield {"id": selector.xpath("n:id/text()").get()}
+
+        items, _ = await crawl_items(_Spider, mockserver, iterator=iterator)
+        assert items == [{"id": "1"}]
+
     @coroutine_test
     async def test_parse_node_uses_parse_item(self, mockserver: MockServer):
         # parse_node falls back to parse_item for backward compatibility.
