@@ -167,7 +167,16 @@ class XMLFeedSpider(Spider):
         return self.parse_nodes(response, nodes)
 
     def _iternodes(self, response: Response) -> Iterable[Selector]:
-        for node in xmliter_lxml(response, self.itertag):
+        # A prefix declared in namespaces means the same URI as in the xml
+        # iterator, whatever the document binds it to. Other prefixes are
+        # resolved from the document by xmliter_lxml.
+        prefix, _, nodename = self.itertag.rpartition(":")
+        namespace = dict(self.namespaces).get(prefix) if prefix else None
+        if namespace is None:
+            nodes = xmliter_lxml(response, self.itertag)
+        else:
+            nodes = xmliter_lxml(response, nodename, namespace, prefix)
+        for node in nodes:
             self._register_namespaces(node)
             yield node
 

@@ -105,6 +105,64 @@ class TestXMLFeedSpider(TestSpiderBase):
             },
         ]
 
+    @pytest.mark.parametrize("feed_iterator", ["iternodes", "xml"])
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            pytest.param(
+                '<items xmlns="urn:products" xmlns:n="urn:other">'
+                '<item id="1"/><n:item id="2"/></items>',
+                [{"id": "1"}],
+                id="prefix-bound-to-another-uri",
+            ),
+            pytest.param(
+                '<items xmlns="urn:products"><item id="1"/><item id="2"/></items>',
+                [{"id": "1"}, {"id": "2"}],
+                id="default-namespace",
+            ),
+        ],
+    )
+    @coroutine_test
+    async def test_itertag_prefix_uses_spider_namespace(
+        self,
+        feed_iterator: str,
+        body: str,
+        expected: list[dict[str, str]],
+        mockserver: MockServer,
+    ) -> None:
+        class _Spider(RawFeedSpider, self.spider_class):  # type: ignore[name-defined,misc]
+            iterator = feed_iterator
+            namespaces = [("n", "urn:products")]
+            itertag = "n:item"
+
+            def raw_body(self):
+                return body
+
+            def parse_node(self, response, selector):
+                return {"id": selector.attrib["id"]}
+
+        items, _ = await crawl_items(_Spider, mockserver)
+        assert items == expected
+
+    @coroutine_test
+    async def test_itertag_prefix_not_in_namespaces(self, mockserver: MockServer):
+        # iternodes resolves a prefix the spider does not declare from the
+        # document.
+        class _Spider(RawFeedSpider, self.spider_class):  # type: ignore[name-defined,misc]
+            itertag = "n:item"
+
+            def raw_body(self):
+                return (
+                    '<items xmlns="urn:products" xmlns:n="urn:other">'
+                    '<item id="1"/><n:item id="2"/></items>'
+                )
+
+            def parse_node(self, response, selector):
+                return {"id": selector.attrib["id"]}
+
+        items, _ = await crawl_items(_Spider, mockserver)
+        assert items == [{"id": "2"}]
+
     @coroutine_test
     async def test_parse_node_uses_parse_item(self, mockserver: MockServer):
         # parse_node falls back to parse_item for backward compatibility.
