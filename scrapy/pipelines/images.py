@@ -189,6 +189,12 @@ class ImagesPipeline(FilesPipeline):
         assert orig_image.format is not None
         image_format = orig_image.format
         transposed_image = self._ImageOps.exif_transpose(orig_image)
+        if orig_image.getexif().get(274, 1) not in range(2, 9):
+            # exif_transpose() returns a copy without a format even when it
+            # does not transpose anything. Restore the format so that
+            # convert_image() can tell an untouched image from a transposed
+            # one and reuse the downloaded bytes only for the former.
+            transposed_image.format = image_format
 
         width, height = transposed_image.size
         if width < self.min_width or height < self.min_height:
@@ -265,8 +271,9 @@ class ImagesPipeline(FilesPipeline):
             image = image.copy()
             resampling_filter = self._Image.Resampling.LANCZOS
             image.thumbnail(size, resampling_filter)
-        elif target_format == image_format:
-            image.format = target_format
+        elif target_format == image_format and image.format == target_format:
+            # The image is untouched, so the downloaded bytes already hold
+            # exactly this image and re-encoding would only lose quality.
             return image, response_body
 
         buf = BytesIO()
