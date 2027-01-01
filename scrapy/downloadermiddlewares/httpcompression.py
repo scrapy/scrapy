@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import warnings
-from itertools import chain
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, Self
 
@@ -187,10 +186,10 @@ class HttpCompressionMiddleware:
     ) -> tuple[list[bytes], list[bytes]]:
         supported_encodings = {*ACCEPTED_ENCODINGS, b"x-gzip"}
         to_keep: list[bytes] = [
-            encoding.strip().lower()
-            for encoding in chain.from_iterable(
-                encodings.split(b",") for encodings in content_encoding
-            )
+            encoding
+            for header in content_encoding
+            for part in header.split(b",")
+            if (encoding := part.strip().lower()) not in {b"", b"identity"}
         ]
         to_decode: list[bytes] = []
         while to_keep:
