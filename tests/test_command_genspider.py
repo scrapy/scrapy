@@ -179,6 +179,12 @@ class TestGenspiderCommand(TestProjectBase):
         [
             ("test.com", "test.com"),
             ("https://test.com", "test.com"),
+            ("localhost:8080", "localhost:8080"),
+            ("example.com:8080", "example.com:8080"),
+            ("//example.com", "example.com"),
+            ("//example.com:8080", "example.com:8080"),
+            ("127.0.0.1:8080", "127.0.0.1:8080"),
+            ("[::1]:8080", "[::1]:8080"),
         ],
     )
     def test_url(self, url: str, domain: str, proj_path: Path) -> None:
@@ -199,6 +205,20 @@ class TestGenspiderCommand(TestProjectBase):
             ("http://test.com", "http://test.com", "basic"),
             ("http://test.com/other/path", "http://test.com/other/path", "basic"),
             ("test.com/other/path", "https://test.com/other/path", "basic"),
+            ("HTTP://example.com", "http://example.com", "basic"),
+            ("localhost:8080/other/path", "https://localhost:8080/other/path", "basic"),
+            (
+                "example.com/redirect?url=https://other.example",
+                "https://example.com/redirect?url=https://other.example",
+                "basic",
+            ),
+            (
+                "localhost:8080/redirect?url=https://other.example",
+                "https://localhost:8080/redirect?url=https://other.example",
+                "basic",
+            ),
+            ("//example.com/other/path", "https://example.com/other/path", "basic"),
+            ("file:///tmp/index.html", "file:///tmp/index.html", "basic"),
             # crawl
             ("https://test.com", "https://test.com", "crawl"),
             ("http://test.com", "http://test.com", "crawl"),
