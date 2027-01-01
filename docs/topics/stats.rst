@@ -532,8 +532,6 @@ one per actual value of the placeholder.
 ``items_per_minute``
     Average number of items scraped per minute during the crawl.
 
-    It is ``None`` if the crawl took less than a minute.
-
     Set by :class:`~scrapy.extensions.logstats.LogStats`.
 
 .. stat:: log_count/{level}
@@ -668,8 +666,6 @@ one per actual value of the placeholder.
 
 ``responses_per_minute``
     Average number of responses received per minute during the crawl.
-
-    It is ``None`` if the crawl took less than a minute.
 
     Set by :class:`~scrapy.extensions.logstats.LogStats`.
 
