@@ -17,6 +17,7 @@ import scrapy
 from scrapy.exceptions import ScrapyDeprecationWarning
 from scrapy.settings import Settings
 from scrapy.utils._colorize import tty_supports_color
+from scrapy.utils._crawler_context import _active_crawler
 from scrapy.utils._versions import get_versions
 from scrapy.utils.misc import load_object
 
@@ -318,6 +319,25 @@ class LogCounterHandler(logging.Handler):
         self.crawler: Crawler = crawler
 
     def emit(self, record: logging.LogRecord) -> None:
+        record_crawler = getattr(record, "crawler", None)
+        if record_crawler is None:
+            record_crawler = getattr(getattr(record, "spider", None), "crawler", None)
+        if record_crawler is None:
+            record_crawler = _active_crawler.get()
+
+        if record_crawler is not None and record_crawler is not self.crawler:
+            return
+
+        if (
+            record_crawler is None
+            and sum(
+                isinstance(handler, LogCounterHandler)
+                for handler in logging.root.handlers
+            )
+            > 1
+        ):
+            return
+
         sname = f"log_count/{record.levelname}"
         self.crawler.stats.inc_value(sname)
 

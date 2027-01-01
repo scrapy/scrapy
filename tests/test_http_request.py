@@ -9,12 +9,8 @@ import pytest
 
 from scrapy import Request
 from scrapy.http import XmlRpcRequest
-from scrapy.http.request import (
-    _active_crawler,
-    _active_crawler_scope,
-    _in_download_handler,
-    _in_download_handler_scope,
-)
+from scrapy.http.request import _in_download_handler, _in_download_handler_scope
+from scrapy.utils._crawler_context import _active_crawler, _active_crawler_scope
 from scrapy.utils.test import get_crawler
 from tests.utils.bases.http_request import TestRequestBase
 
