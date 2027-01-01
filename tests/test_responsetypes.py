@@ -126,7 +126,6 @@ def test_from_headers(source: dict[str, list[str]], cls: type[Response]) -> None
     assert responsetypes.from_headers(Headers(source)) is cls
 
 
-# TODO: add more tests that check precedence between the different arguments
 @pytest.mark.parametrize(
     ("source", "cls"),
     [
@@ -137,7 +136,7 @@ def test_from_headers(source: dict[str, list[str]], cls: type[Response]) -> None
         pytest.param(
             {
                 "headers": Headers({"Content-Type": ["text/html; charset=utf-8"]}),
-                "url": "http://www.example.com/item/",
+                "url": "http://www.example.com/data.json",
             },
             HtmlResponse,
             id="content-type-and-url",
@@ -151,6 +150,26 @@ def test_from_headers(source: dict[str, list[str]], cls: type[Response]) -> None
             },
             Response,
             id="content-disposition-and-url",
+        ),
+        pytest.param(
+            {"url": "http://example.com/data.json", "filename": "index.html"},
+            JsonResponse,
+            id="url-and-filename",
+        ),
+        pytest.param(
+            {"url": "http://example.com/data.unknown", "filename": "index.html"},
+            HtmlResponse,
+            id="unknown-url-and-filename",
+        ),
+        pytest.param(
+            {"filename": "data.xml", "body": b"<html></html>"},
+            XmlResponse,
+            id="filename-and-body",
+        ),
+        pytest.param(
+            {"filename": "data.unknown", "body": b"<html></html>"},
+            HtmlResponse,
+            id="unknown-filename-and-body",
         ),
     ],
 )
