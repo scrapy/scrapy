@@ -283,7 +283,7 @@ class HttpxDownloadHandler(_Base):
     def _log_tls_info(self, response: httpx.Response, request: Request) -> None:
         network_stream: AsyncNetworkStream = response.extensions["network_stream"]
         extra_ssl_object = network_stream.get_extra_info("ssl_object")
-        if isinstance(extra_ssl_object, ssl.SSLObject):  # pragma: no branch
+        if isinstance(extra_ssl_object, ssl.SSLObject):
             _log_sslobj_debug_info(extra_ssl_object)
 
     async def close(self) -> None:

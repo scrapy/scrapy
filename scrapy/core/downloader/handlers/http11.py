@@ -14,6 +14,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any, BinaryIO, NotRequired, TypedDict, TypeVar, cast
 from urllib.parse import urldefrag
 
+from OpenSSL import SSL
 from twisted.internet import ssl
 from twisted.internet.defer import Deferred, succeed
 from twisted.internet.endpoints import (
@@ -1230,8 +1231,9 @@ class _ResponseReader(Protocol):
             )
         self._ip_address = ipaddress.ip_address(self.transport._producer.getPeer().host)
 
-        if self._tls_verbose_logging:
-            connection = self.transport._producer.getHandle()
+        if self._tls_verbose_logging and isinstance(
+            connection := self.transport._producer.getHandle(), SSL.Connection
+        ):
             hostname = urlparse_cached(self._request).hostname
             assert hostname is not None
             _log_ssl_conn_debug_info(hostname, connection)

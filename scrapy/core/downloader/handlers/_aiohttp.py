@@ -248,8 +248,8 @@ class AiohttpDownloadHandler(BaseStreamingDownloadHandler[_ClientResponse]):
         }
 
     def _log_tls_info(self, response: _ClientResponse, request: Request) -> None:
-        assert response._ssl_object is not None
-        _log_sslobj_debug_info(response._ssl_object)
+        if response._ssl_object is not None:
+            _log_sslobj_debug_info(response._ssl_object)
 
     @staticmethod
     def _iter_body_chunks(response: _ClientResponse) -> AsyncIterator[bytes]:

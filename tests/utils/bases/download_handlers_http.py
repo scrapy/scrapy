@@ -1538,6 +1538,19 @@ class TestHttpBase(ABC):
                 await download_handler.download_request(request)
         assert body_file.read_bytes() == b""
 
+    @coroutine_test
+    async def test_tls_logging(
+        self, mockserver: MockServer, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        request = Request(mockserver.url("/text", is_secure=self.is_secure))
+        async with self.get_dh(
+            {"DOWNLOADER_CLIENT_TLS_VERBOSE_LOGGING": True}
+        ) as download_handler:
+            with caplog.at_level("DEBUG"):
+                response = await download_handler.download_request(request)
+        assert response.body == b"Works"
+        assert "SSL connection" not in caplog.text
+
 
 class TestHttpsBase(TestHttpBase, ABC):
     is_secure = True
