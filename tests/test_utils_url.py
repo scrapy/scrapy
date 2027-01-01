@@ -324,6 +324,27 @@ class TestStripUrl:
                 "https://user:443@www.example.com:443/index.html",
                 "https://user:443@www.example.com/index.html",
             ),
+            # Leading zeros are allowed in a port
+            (
+                "http://www.example.com:080/index.html",
+                "http://www.example.com/index.html",
+            ),
+            (
+                "https://username:password@www.example.com:0443/index.html",
+                "https://username:password@www.example.com/index.html",
+            ),
+            (
+                "ftp://www.example.com:0021/file.txt",
+                "ftp://www.example.com/file.txt",
+            ),
+            (
+                "http://[::1]:080/index.html",
+                "http://[::1]/index.html",
+            ),
+            (
+                "http://www.example.com:08080/index.html",
+                "http://www.example.com:08080/index.html",
+            ),
             (
                 "ftp://user:21@www.example.com:21/file.txt",
                 "ftp://user:21@www.example.com/file.txt",
