@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from hashlib import sha1
 from typing import TYPE_CHECKING, Any, Protocol
 from weakref import WeakKeyDictionary
@@ -457,7 +458,7 @@ class TestRequestToCurl:
             ({"X-Multi": ["a", "b"]}, "-H 'X-Multi: a' -H 'X-Multi: b'"),
             (
                 {"User-Agent": None, "Accept": "*/*"},
-                "-H 'User-Agent:' -H 'Accept: */*'",
+                "-H User-Agent: -H 'Accept: */*'",
             ),
             ({"X-Latin": b"caf\xe9"}, "-H 'X-Latin: caf\ufffd'"),
         ],
@@ -484,7 +485,7 @@ class TestRequestToCurl:
         )
         expected_curl_command = (
             "curl -X POST https://www.httpbin.org/post"
-            " --data-raw '{\"foo\": \"bar\"}' --cookie 'foo=bar'"
+            ' --data-raw \'{"foo": "bar"}\' --cookie foo=bar'
         )
         self._test_request(request_object, expected_curl_command)
 
@@ -497,7 +498,7 @@ class TestRequestToCurl:
         )
         expected_curl_command = (
             "curl -X POST https://www.httpbin.org/post"
-            " --data-raw '{\"foo\": \"bar\"}' --cookie 'foo=bar'"
+            ' --data-raw \'{"foo": "bar"}\' --cookie foo=bar'
         )
         self._test_request(request_object, expected_curl_command)
 
@@ -518,7 +519,7 @@ class TestRequestToCurl:
         )
         expected_curl_command = (
             "curl -X POST https://www.httpbin.org/post"
-            " --data-raw '{\"foo\": \"bar\"}' --cookie 'foo=bar'"
+            ' --data-raw \'{"foo": "bar"}\' --cookie foo=bar'
         )
         self._test_request(request_object, expected_curl_command)
 
@@ -539,9 +540,35 @@ class TestRequestToCurl:
         )
         expected_curl_command = (
             "curl -X POST https://www.httpbin.org/post"
-            " --data-raw '{\"foo\": \"bar\"}' --cookie 'foo=1'"
+            ' --data-raw \'{"foo": "bar"}\' --cookie foo=1'
         )
         self._test_request(request_object, expected_curl_command)
+
+    def test_url_with_shell_characters(self) -> None:
+        request_object = Request("https://www.example.com/?a=1&b=2")
+        expected_curl_command = "curl -X GET 'https://www.example.com/?a=1&b=2'"
+        self._test_request(request_object, expected_curl_command)
+
+    @pytest.mark.parametrize(
+        ("kwargs", "expected_args"),
+        [
+            ({"body": "it's  a\nb"}, ["--data-raw", "it's  a\nb"]),
+            ({"headers": {"X-Test": "it's"}}, ["-H", "X-Test: it's"]),
+            ({"cookies": {"foo": "it's  a"}}, ["--cookie", "foo=it's  a"]),
+        ],
+    )
+    def test_shell_quoting(
+        self, kwargs: dict[str, Any], expected_args: list[str]
+    ) -> None:
+        request_object = Request("https://www.example.com", method="POST", **kwargs)
+        curl_args = shlex.split(request_to_curl(request_object))
+        assert curl_args == [
+            "curl",
+            "-X",
+            "POST",
+            "https://www.example.com/",
+            *expected_args,
+        ]
 
     def test_request_to_curl_method(self) -> None:
         request_object = Request(
