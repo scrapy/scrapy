@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import re
 import warnings
-from http.cookies import SimpleCookie
 from shlex import quote, split
 from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlparse
@@ -59,6 +58,39 @@ for argument in safe_to_ignore_arguments:
     curl_parser.add_argument(*argument, action="store_true")
 
 
+def _parse_cookies(value: str) -> dict[str, str]:
+    """Return the cookies of *value*, a ``Cookie`` header value.
+
+    Unlike :class:`http.cookies.SimpleCookie`, keep the cookies whose value it
+    rejects, such as values containing double quotes or spaces, since curl
+    sends them as they are.
+    """
+    pairs: list[str] = []
+    pair: list[str] = []
+    in_quotes = False
+    for char in value:
+        if char == '"':
+            in_quotes = not in_quotes
+        elif char == ";" and not in_quotes:
+            pairs.append("".join(pair))
+            pair = []
+            continue
+        pair.append(char)
+    pairs.append("".join(pair))
+
+    cookies: dict[str, str] = {}
+    for pair_string in pairs:
+        name, separator, cookie_value = pair_string.partition("=")
+        name = name.strip()
+        cookie_value = cookie_value.strip()
+        if not separator or not name or name.startswith("$"):
+            continue
+        if len(cookie_value) > 1 and cookie_value[0] == cookie_value[-1] == '"':
+            cookie_value = cookie_value[1:-1]
+        cookies[name] = cookie_value
+    return cookies
+
+
 def _parse_headers_and_cookies(
     parsed_args: argparse.Namespace,
 ) -> tuple[list[tuple[str, str | bytes | None]], dict[str, str]]:
@@ -75,8 +107,7 @@ def _parse_headers_and_cookies(
             continue
         name = name.strip()
         if name.title() == "Cookie":
-            for name, morsel in SimpleCookie(val or "").items():
-                cookies[name] = morsel.value
+            cookies.update(_parse_cookies(val or ""))
         else:
             headers.append((name, val))
 
@@ -85,8 +116,7 @@ def _parse_headers_and_cookies(
         # Scrapy will only support key-value pairs.
         if "=" not in cookie_param:
             continue
-        for name, morsel in SimpleCookie(cookie_param).items():
-            cookies[name] = morsel.value
+        cookies.update(_parse_cookies(cookie_param))
 
     if parsed_args.auth:
         user, _, password = parsed_args.auth.partition(":")
