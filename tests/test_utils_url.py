@@ -276,6 +276,26 @@ class TestStripUrl:
                 "ftp://username:password@www.example.com:221/file.txt",
                 "ftp://www.example.com:221/file.txt",
             ),
+            (
+                "http://username:password@www.example.com:080/index.html",
+                "http://www.example.com/index.html",
+            ),
+            (
+                "https://www.example.com:0443/index.html",
+                "https://www.example.com/index.html",
+            ),
+            (
+                "ftp://www.example.com:0021/file.txt",
+                "ftp://www.example.com/file.txt",
+            ),
+            (
+                "http://[::1]:080/index.html",
+                "http://[::1]/index.html",
+            ),
+            (
+                "http://www.example.com:0081/index.html",
+                "http://www.example.com:0081/index.html",
+            ),
         ],
     )
     def test_default_ports_creds_off(self, url: str, expected: str) -> None:
@@ -326,6 +346,18 @@ class TestStripUrl:
             ),
             (
                 "ftp://user:21@www.example.com:21/file.txt",
+                "ftp://user:21@www.example.com/file.txt",
+            ),
+            (
+                "http://user:80@www.example.com:080/index.html",
+                "http://user:80@www.example.com/index.html",
+            ),
+            (
+                "https://user:443@www.example.com:0443/index.html",
+                "https://user:443@www.example.com/index.html",
+            ),
+            (
+                "ftp://user:21@www.example.com:0021/file.txt",
                 "ftp://user:21@www.example.com/file.txt",
             ),
         ],
@@ -396,6 +428,10 @@ class TestStripUrl:
             (
                 "https://username:password@www.example.com:443/index.html",
                 "https://www.example.com/",
+            ),
+            (
+                "http://username:password@[::1]:080/foo/bar?query=value#somefrag",
+                "http://[::1]/",
             ),
         ],
     )
