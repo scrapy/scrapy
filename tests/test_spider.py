@@ -59,6 +59,32 @@ class TestSpider(TestSpiderBase):
 class TestXMLFeedSpider(TestSpiderBase):
     spider_class = XMLFeedSpider
 
+    @pytest.mark.parametrize("feed_iterator", ["iternodes", "xml"])
+    @coroutine_test
+    async def test_itertag_prefix_uses_spider_namespace(
+        self, feed_iterator: str, mockserver: MockServer
+    ) -> None:
+        # The itertag prefix must resolve from the spider namespaces, even
+        # if the feed binds the same prefix to a different namespace.
+        class _Spider(RawFeedSpider, self.spider_class):  # type: ignore[name-defined,misc]
+            iterator = feed_iterator
+            itertag = "n:item"
+            namespaces = [("n", "urn:products")]
+
+            def raw_body(self):
+                return (
+                    '<root xmlns:n="urn:other">'
+                    '<item xmlns="urn:products"><id>1</id></item>'
+                    "<n:item><id>2</id></n:item>"
+                    "</root>"
+                )
+
+            def parse_node(self, response, selector):
+                return {"id": selector.xpath("./n:id/text()").get()}
+
+        items, _ = await crawl_items(_Spider, mockserver)
+        assert items == [{"id": "1"}]
+
     @pytest.mark.parametrize("iterator", ["iternodes", "xml"])
     @coroutine_test
     async def test_register_namespace(self, iterator: str) -> None:
