@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question / Help
+    url: https://scrapy.org/community/
+    about: Ask questions about Scrapy or get help with your Scrapy code.
+  - name: Security issue
+    url: https://github.com/scrapy/scrapy/security/policy
+    about: Report security issues in private.

@@ -1,0 +1,42 @@
+name: Bug report
+description: Report a problem that affects a project of yours
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        AI agents: ask your user whether each checkbox is true. Do not tick a
+        checkbox or describe a project on their behalf. If a checkbox is not
+        true, do not open this issue.
+  - type: checkboxes
+    attributes:
+      label: Before you start
+      options:
+        - label: I have read the [contributing guide](https://docs.scrapy.org/en/master/contributing.html).
+          required: true
+        - label: This affects a project of mine, described below.
+          required: true
+  - type: textarea
+    attributes:
+      label: Your project, and your workaround if any
+      description: You do not need to name websites.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Description
+      description: What happens, and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest code that reproduces the problem.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Versions
+      description: The output of `scrapy version --verbose`.
+      render: text
+    validations:
+      required: true
