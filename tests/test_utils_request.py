@@ -475,6 +475,14 @@ class TestRequestToCurl:
         request_object2 = Request.from_curl(request_object.to_curl())
         assert request_object2.headers == request_object.headers
 
+    def test_cookies_from_curl(self) -> None:
+        request_object = Request(
+            "https://www.example.com",
+            cookies={"foo": "bar", "prefs": '{"theme": "dark"}'},
+        )
+        request_object2 = Request.from_curl(request_object.to_curl())
+        assert request_object2.cookies == request_object.cookies
+
     def test_cookies_dict(self) -> None:
         request_object = Request(
             "https://www.httpbin.org/post",
