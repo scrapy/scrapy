@@ -1144,3 +1144,84 @@ def test_not_configured_when_disabled():
     crawler = get_crawler(settings_dict={"REFERER_ENABLED": False})
     with pytest.raises(NotConfigured):
         build_from_crawler(RefererMiddleware, crawler)
+
+
+@pytest.mark.parametrize(
+    ("header_values", "expected_referer"),
+    [
+        pytest.param(
+            ["no-referrer", "unknown-policy"],
+            None,
+            id="multiple-headers-unknown-last",
+        ),
+        pytest.param(
+            ["no-referrer", "origin"],
+            b"https://example.com/",
+            id="multiple-headers-last-valid-wins",
+        ),
+        pytest.param(
+            ["no-referrer", ""],
+            None,
+            id="multiple-headers-empty-last",
+        ),
+        pytest.param(
+            ["no-referrer", "same-origin, unknown-policy"],
+            None,
+            id="multiple-headers-mixed-tokens",
+        ),
+        pytest.param(
+            ["no-referrer, "],
+            None,
+            id="trailing-comma",
+        ),
+        pytest.param(
+            ["no-referrer, , unknown-policy"],
+            None,
+            id="empty-middle-token",
+        ),
+        pytest.param(
+            [""],
+            b"https://example.com/page",
+            id="single-empty-header",
+        ),
+        pytest.param(
+            ["", ""],
+            b"https://example.com/page",
+            id="multiple-empty-headers",
+        ),
+    ],
+)
+def test_multiple_and_empty_referrer_policy_headers(
+    header_values: list[str], expected_referer: bytes | None
+) -> None:
+    crawler = get_crawler()
+    mw = build_from_crawler(RefererMiddleware, crawler)
+    response = Response(
+        "https://example.com/page",
+        headers=[("Referrer-Policy", value) for value in header_values],
+    )
+    request = Request("https://other.example/target")
+    out = list(mw.process_spider_output(response, [request]))
+    assert out[0].headers.get("Referer") == expected_referer
+
+
+@pytest.mark.parametrize(
+    "header_values",
+    [
+        pytest.param(["unknown-policy, "], id="unknown-with-trailing-comma"),
+        pytest.param(["unknown-policy", ""], id="unknown-then-empty-header"),
+    ],
+)
+def test_unknown_with_empty_referrer_policy_falls_back_to_settings(
+    header_values: list[str],
+) -> None:
+    crawler = get_crawler(settings_dict={"REFERRER_POLICY": POLICY_NO_REFERRER})
+    mw = build_from_crawler(RefererMiddleware, crawler)
+    response = Response(
+        "https://example.com/page",
+        headers=[("Referrer-Policy", value) for value in header_values],
+    )
+    request = Request("https://other.example/target")
+    with pytest.warns(RuntimeWarning, match="Could not load referrer policy"):
+        out = list(mw.process_spider_output(response, [request]))
+    assert out[0].headers.get("Referer") is None

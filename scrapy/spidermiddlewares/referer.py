@@ -366,9 +366,9 @@ class RefererMiddleware(BaseSpiderMiddleware):
         allow_import_path = True
         policy_name = request.meta.get("referrer_policy")
         if policy_name is None and isinstance(response, Response):
-            policy_header = response.headers.get("Referrer-Policy")
-            if policy_header is not None:
-                policy_name = policy_header.decode("latin1")
+            policy_headers = response.headers.getlist("Referrer-Policy")
+            if policy_headers:
+                policy_name = b",".join(policy_headers).decode("latin1")
                 allow_import_path = False
         if policy_name is None:
             return self.default_policy()
@@ -416,9 +416,11 @@ class RefererMiddleware(BaseSpiderMiddleware):
             policy_name.strip() for policy_name in policy.lower().split(",")
         ]
         # https://www.w3.org/TR/referrer-policy/#parse-referrer-policy-from-header
-        for policy_name in policy_names[::-1]:
-            if policy_name in self.policies:
+        for policy_name in reversed(policy_names):
+            if policy_name and policy_name in self.policies:
                 return self.policies[policy_name]
+        if not any(policy_names) and "" in self.policies:
+            return self.policies[""]
         msg = f"Could not load referrer policy {policy!r}"
         if not allow_import_path and _looks_like_import_path(policy):
             msg += " (import paths from the response Referrer-Policy header are not allowed)"
